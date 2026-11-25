@@ -1,4 +1,4 @@
-﻿- insert:
+- insert:
     - id: preset-research-cn-social
       name: '@deepseek-ai/dsh-agent-preset'
       config:
