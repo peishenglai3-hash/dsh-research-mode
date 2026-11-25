@@ -35,8 +35,13 @@ jobs:
       - name: Tests (explicit file list; the runner script enumerates them)
         run: node tools/w03/run-tests.mjs
 
-      - name: Path containment (12 vectors)
+      - name: Path containment (28 vectors, published modules)
         run: node tools/w01/probe-containment.mjs
+
+      # The unpublished exec module has its own probe. It is deliberately separate:
+      # passing it must not be read as evidence that any other module is contained.
+      - name: Exec-module containment (exec only)
+        run: node tools/w01/probe-exec-containment.mjs
 
       - name: Skill ↔ tool contract and mirror drift
         run: node tools/w01/s1-check-skill-contracts.mjs

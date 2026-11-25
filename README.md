@@ -81,7 +81,8 @@ Read `docs/EVIDENCE-MODEL.md` for what the seven provenance faces mean, and note
 
 ```bash
 node tools/w03/run-tests.mjs                   # the test suite (enumerates the files itself)
-node tools/w01/probe-containment.mjs           # 12 path-containment vectors
+node tools/w01/probe-containment.mjs           # 28 path-containment vectors (published modules)
+node tools/w01/probe-exec-containment.mjs      # exec-only vectors; does NOT vouch for other modules
 node tools/w01/s1-check-skill-contracts.mjs    # skill <-> tool contract + mirror drift
 node tools/release/npm-preflight.mjs           # publication metadata (offline)
 ```
