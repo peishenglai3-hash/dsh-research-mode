@@ -1,10 +1,10 @@
 {
   "schema": "research/capability-snapshot/0",
-  "capturedAt": "2026-11-25T11:06:25.211Z",
+  "capturedAt": "2026-11-25T11:26:20.912Z",
   "host": {
     "dshVersion": "0.2.3-alpha.2",
     "profile": "w05test",
-    "preset": "web template (research presets installed; activation NOT VERIFIED)",
+    "preset": "web template (research presets installed; headless activation NOT VERIFIED)",
     "probeReportedProfile": "desktop"
   },
   "effectiveConfig": {
@@ -20,7 +20,8 @@
       "@peisheng_lai/dsh-research-phase2-replay",
       "@peisheng_lai/dsh-research-preset",
       "@peisheng_lai/dsh-research-preset-cn-social",
-      "@local/w05-probe"
+      "@local/w05-probe",
+      "@peisheng_lai/dsh-research-literature"
     ],
     "patchSha256": "ef189a8c27db6d63930aa3046a3040482e952eafcb7487c644d508e8d461f027"
   },
@@ -28,6 +29,7 @@
     "@peisheng_lai/dsh-research-connectors": "file:D:/DSH-Projects/_audit/w05-d1/artifacts/peisheng_lai-dsh-research-connectors-0.1.0.tgz",
     "@peisheng_lai/dsh-research-host": "file:D:/DSH-Projects/_audit/w05-d1/artifacts/peisheng_lai-dsh-research-host-0.2.2.tgz",
     "@peisheng_lai/dsh-research-hub": "file:D:/DSH-Projects/_audit/w05-d1/artifacts/peisheng_lai-dsh-research-hub-0.1.1.tgz",
+    "@peisheng_lai/dsh-research-literature": "file:D:/DSH-Projects/_audit/w05-d1/artifacts/peisheng_lai-dsh-research-literature-0.1.0.tgz",
     "@peisheng_lai/dsh-research-phase2-litdb": "file:D:/DSH-Projects/_audit/w05-d1/artifacts/peisheng_lai-dsh-research-phase2-litdb-0.1.1.tgz",
     "@peisheng_lai/dsh-research-phase2-notebook": "file:D:/DSH-Projects/_audit/w05-d1/artifacts/peisheng_lai-dsh-research-phase2-notebook-0.1.1.tgz",
     "@peisheng_lai/dsh-research-phase2-replay": "file:D:/DSH-Projects/_audit/w05-d1/artifacts/peisheng_lai-dsh-research-phase2-replay-0.1.1.tgz",
@@ -36,8 +38,8 @@
     "@peisheng_lai/dsh-research-workspace": "file:D:/DSH-Projects/_audit/w05-d1/artifacts/peisheng_lai-dsh-research-workspace-0.2.0.tgz"
   },
   "tools": {
-    "total": 26,
-    "researchCount": 22,
+    "total": 31,
+    "researchCount": 27,
     "research": [
       "research_project_create",
       "research_project_list",
@@ -57,6 +59,11 @@
       "research_nbs_snapshot",
       "research_openalex_search",
       "research_crossref_search",
+      "research_literature_discover",
+      "research_literature_verify",
+      "research_literature_fetch",
+      "research_literature_ingest",
+      "research_literature_status",
       "research_litdb_search",
       "research_litdb_snapshot",
       "research_notebook_inspect",
