@@ -1,0 +1,90 @@
+{
+  "name": "w05-d1-literature-acceptance",
+  "description": "Acceptance manifest for D1c-L. Five works with a genuinely public full text (Chinese social science, two foreign social science works, one AI/cross-over work, one exact-DOI lookup) plus negative samples: a closed-access article, a duplicate re-ingest, a DOI that does not exist, a host that does not resolve, an HTML page where a PDF should be, and a publisher endpoint observed to hang. `expect` is the manifest author's belief; a mismatch is reported and does not change what was observed.",
+  "items": [
+    {
+      "id": "pos-1-cn-socsci-education",
+      "category": "中文社科",
+      "osfId": "7pmzb_v1",
+      "note": "SocArXiv preprint, Chinese, education sociology (financialisation and access to finance majors). The full text is a .docx, so the pipeline has to validate OOXML, not just %PDF.",
+      "expect": "INGESTED"
+    },
+    {
+      "id": "pos-2-en-socsci",
+      "category": "外文社科",
+      "doi": "10.15195/v4.a19",
+      "note": "Sociological Science 2017, open access PDF served by the journal itself.",
+      "expect": "INGESTED"
+    },
+    {
+      "id": "probe-3-publisher-transport",
+      "category": "网络失败（出版社端点）",
+      "doi": "10.1177/2053951716645828",
+      "expect": null,
+      "note": "Big Data & Society OA article whose PDF endpoint hung during probing. Recorded without an expectation on purpose: the observed status is evidence about this egress and this publisher, not about the paper. If it succeeds, the payload is a real OA article and is ingested; if it hangs, the record shows the failed attempts and their timing."
+    },
+    {
+      "id": "pos-4-en-socsci-socarxiv-ai",
+      "category": "外文社科 / AI 交叉",
+      "osfId": "e824j_v2",
+      "note": "SocArXiv, 'Measuring the Digital Divide among students caused by Artificial Intelligence'. PDF on OSF.",
+      "expect": "INGESTED"
+    },
+    {
+      "id": "pos-5-ai-cross-arxiv",
+      "category": "AI/交叉",
+      "arxivId": "2403.14702",
+      "note": "arXiv, LLM-powered chatbots for internationalising student support. Preprint version.",
+      "expect": "INGESTED"
+    },
+    {
+      "id": "pos-6-doi-exact",
+      "category": "精确 DOI 检索",
+      "doi": "10.1371/journal.pone.0273334",
+      "note": "PLOS ONE 2023, digital divide and the urban-rural income gap in China. Retrieved by exact DOI only.",
+      "expect": "INGESTED"
+    },
+    {
+      "id": "pos-7-keyword-discovery",
+      "category": "关键词发现渠道",
+      "query": "digital divide income gap Chinese urban rural areas",
+      "note": "No identifier: ranking across channels decides. May land on a work already ingested above, in which case the dedupe path is what it demonstrates.",
+      "expect": null
+    },
+    {
+      "id": "neg-1-restricted",
+      "category": "受限文献",
+      "doi": "10.1086/225469",
+      "note": "Granovetter 1973, AJS. OpenAlex reports closed access and no OA location; the DOI resolves to a publisher landing page. Must end RESTRICTED, with nothing fetched through the wall.",
+      "expect": "RESTRICTED"
+    },
+    {
+      "id": "neg-2-duplicate",
+      "category": "重复条目",
+      "doi": "10.15195/v4.a19",
+      "note": "Same work as pos-2 in the same store. Must reuse the existing record and download nothing.",
+      "expect": "INGESTED"
+    },
+    {
+      "id": "neg-3-doi-not-found",
+      "category": "不存在的 DOI",
+      "doi": "10.9999/w05d1.0000.0001",
+      "note": "Syntactically valid, not registered. doi.org answers 404 / responseCode 100.",
+      "expect": "FAILED"
+    },
+    {
+      "id": "neg-4-network-dns",
+      "category": "网络失败（DNS 不解析）",
+      "pdfUrl": "https://no-such-host-w05d1.invalid/paper.pdf",
+      "note": "Direct URL with no metadata; the transport must fail with a DNS error and must not retry a name that does not exist.",
+      "expect": "FAILED"
+    },
+    {
+      "id": "neg-5-html-not-pdf",
+      "category": "错误格式文件",
+      "pdfUrl": "https://example.com/",
+      "note": "HTTP 200 with text/html. Must be rejected as not a document, and must not be ingested.",
+      "expect": "FAILED"
+    }
+  ]
+}
