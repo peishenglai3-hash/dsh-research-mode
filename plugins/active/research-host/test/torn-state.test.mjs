@@ -102,8 +102,61 @@ test('a corrupt sidecar is reported as a problem instead of vanishing from the l
   }
 })
 
-test('a permission failure while reading a sidecar is an error, not an empty listing', async () => {
-  const { workspace, projectId, sidecarPath } = await setup()
+test('an interrupted publication is reported as a stray temp file and never packed or read as an artifact', async () => {
+  // A temp file next to the payloads means a publication started and did not finish. Two things
+  // must be true: it is reported (so the damaged state is visible) and it is never treated as
+  // content — not listed as an artifact, not packed into a .science archive.
+  const { workspace, projectId, id, artifactsDir } = await setup()
+  try {
+    const temp = join(artifactsDir, `.${id}.4242.abcd1234.tmp`)
+    await writeFile(temp, 'half a payload', 'utf8')
+
+    const detailed = await store.listArtifactsDetailed(workspace, projectId)
+    assert.equal(detailed.artifacts.length, 1, 'the intact artifact is still readable')
+    assert.equal(detailed.problems.length, 1)
+    assert.equal(detailed.problems[0].state, 'stray-temp-file')
+    assert.equal(detailed.problems[0].name, `.${id}.4242.abcd1234.tmp`)
+    assert.equal(
+      detailed.artifacts.some((artifact) => artifact.id === `.${id}`),
+      false,
+      'a temp file must never be listed as an artifact',
+    )
+
+    await assert.rejects(
+      () => exportScience(workspace, projectId, { name: 'stray' }),
+      /stray temporary file/,
+      'packing an unfinished payload into an archive would launder it into a deliverable',
+    )
+  } finally {
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('an unreadable payload is reported as unreadable, not as absent', async () => {
+  const { workspace, projectId, id, payloadPath } = await setup()
+  try {
+    const { createNodeIO } = await import('../lib/io.js')
+    const real = createNodeIO()
+    const denied = {
+      ...real,
+      async readBytes(path) {
+        if (String(path) === payloadPath) throw coded('EACCES', `EACCES: permission denied, open '${path}'`)
+        return real.readBytes(path)
+      },
+    }
+    const provenance = await getProvenance(workspace, projectId, id, denied)
+    // A permission failure is not evidence that the bytes are gone, and it is not an exception
+    // that hides the recorded faces either: it is its own answer.
+    assert.equal(provenance.payloadVerified, false)
+    assert.equal(provenance.payloadState, 'unreadable')
+    assert.equal(provenance.payloadBytes, null)
+    assert.equal(provenance.checksum.value, id, 'the recorded faces stay readable')
+  } finally {
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('a permission failure while reading a sidecar is an error, not an empty listing', async () => {  const { workspace, projectId, sidecarPath } = await setup()
   try {
     const { createNodeIO } = await import('../lib/io.js')
     const real = createNodeIO()

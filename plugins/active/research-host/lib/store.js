@@ -213,6 +213,20 @@ function isCredential(path) {
   return CREDENTIAL_PATTERNS.some((pattern) => pattern.test(path))
 }
 
+// A publication temp file: `.<target>.<pid>.<uuid>.tmp` from lib/io.js. It is never content.
+// Reported instead of ignored, because an unfinished write means the pair may be mid-flight.
+function isStrayTemp(name) {
+  return /\.tmp$/i.test(name)
+}
+
+/**
+ * @param {{ name: string, isFile: () => boolean }[]} entries directory listing
+ * @returns {string[]} names of unfinished publication files
+ */
+function strayTempsIn(entries) {
+  return entries.filter((entry) => entry.isFile() && isStrayTemp(entry.name)).map((entry) => entry.name)
+}
+
 export async function recordArtifact(workspace, projectId, input = {}, io = nodeIO) {
   const dir = projectPath(workspace, projectId)
   const project = await readJson(join(dir, 'project.json'), null, io)
@@ -340,17 +354,25 @@ export async function listArtifactsDetailed(workspace, projectId, io = nodeIO) {
   // Names are matched case-insensitively because NTFS resolves "AB" and "ab" to the same file.
   const payloads = new Set()
   const sidecars = new Map()
+  const artifacts = []
+  const problems = []
   for (const entry of entries) {
     if (!entry.isFile()) continue
+    if (isStrayTemp(entry.name)) {
+      problems.push({
+        artifactId: null,
+        name: entry.name,
+        state: 'stray-temp-file',
+        detail: 'a publication started and did not finish (temp file); it is not content and export refuses to pack it',
+      })
+      continue
+    }
     const match = entry.name.match(/^([0-9a-fA-F]{64})(\.json)?$/)
     if (!match) continue
     const key = match[1].toLowerCase()
     if (match[2]) sidecars.set(key, entry.name)
     else payloads.add(key)
   }
-
-  const artifacts = []
-  const problems = []
   for (const [key, name] of sidecars) {
     try {
       artifacts.push(await readJson(join(dir, name), undefined, io))
@@ -919,6 +941,16 @@ async function collectProjectFiles(workspace, projectId, io = nodeIO) {
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error
   }
+  // An interrupted publication leaves a temp file behind. Packing it would turn a half-written
+  // payload into a deliverable that imports cleanly — the archive would be self-consistent and
+  // wrong. Refuse, and name the file so it can be removed.
+  const strayTemp = strayTempsIn(entries)
+  if (strayTemp.length > 0) {
+    throw new ScienceError(
+      `artifact directory contains a stray temporary file from an interrupted write: ${strayTemp.join(', ')}; `
+      + 'refusing to export until it is removed, because a partial payload must not become an archive entry',
+    )
+  }
   // An artifact is the pair (payload, sidecar). Compare the two name sets before packing:
   // a payload with no sidecar (or the reverse) means the set was edited, and exporting it would
   // hand someone a half-consistent archive. Names are compared case-insensitively because NTFS
@@ -949,6 +981,13 @@ async function collectProjectFiles(workspace, projectId, io = nodeIO) {
     reviewEntries = await io.readdir(reviewsDir)
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error
+  }
+  const reviewStray = strayTempsIn(reviewEntries)
+  if (reviewStray.length > 0) {
+    throw new ScienceError(
+      `reviews directory contains a stray temporary file from an interrupted write: ${reviewStray.join(', ')}; `
+      + 'refusing to export until it is removed',
+    )
   }
   for (const entry of reviewEntries) {
     if (!entry.isFile()) continue
