@@ -1,0 +1,39 @@
+{
+  "name": "@peisheng_lai/dsh-research-literature",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Real academic-literature loop for DeepSeek Harness Research Mode: multi-source discovery (OpenAlex, arXiv, Crossref, doi.org, SocArXiv, landing pages), identity verification, compliant open-access retrieval, structural file validation, and a deduplicating ingest store. Host tools plus a standalone CLI; no runtime dependencies.",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./lib/pipeline.js": "./lib/pipeline.js",
+    "./lib/store.js": "./lib/store.js",
+    "./lib/sources.js": "./lib/sources.js",
+    "./lib/verify.js": "./lib/verify.js"
+  },
+  "files": [
+    "README.md",
+    "cordis.patch.yml",
+    "index.js",
+    "lib/",
+    "package.json"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.1-rc.2 <0.3.0 || 0.2.3-alpha.2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/peishenglai3-hash/dsh-research-mode.git",
+    "directory": "plugins/active/research-literature"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

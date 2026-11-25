@@ -1,0 +1,12 @@
+# Research Mode literature loop (W05-D1, work package D1c-L).
+#
+# Host-only bundle: five tools are registered by index.js over lib/pipeline.js. No DSH core
+# package is imported, so a profile-installed copy cannot fail on peer resolution.
+#
+# The bundle writes only under the session workspace's `.research/literature` tree and only
+# through the ingest tool; discover/verify/status never write, and fetch downloads to memory
+# without persisting. Kept BOM-free on purpose: a UTF-8 BOM breaks the overlay parser.
+- insert:
+    - id: research-literature
+      name: '@peisheng_lai/dsh-research-literature'
+      config: {}
