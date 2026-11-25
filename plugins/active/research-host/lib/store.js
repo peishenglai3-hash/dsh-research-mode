@@ -10,9 +10,17 @@
 // No database, no DSH session mutation. All writes stay under `.research`.
 import { createHash } from 'node:crypto'
 import { rm } from 'node:fs/promises'
-import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { createNodeIO } from './io.js'
+import {
+  CAS_CONFLICT, TORN_ARTIFACT, ScienceError, casConflict, integrityFailure,
+  isGuardRefusal, isMissing, tornArtifact,
+} from './errors.js'
+import { assertInside, researchRoot, resolveProjectDir } from './paths.js'
+
+export { ScienceError } from './errors.js'
+export { researchRoot } from './paths.js'
 
 const nodeIO = createNodeIO()
 
@@ -29,13 +37,6 @@ const FACE_KEYS = [
   'reproducibility', 'review', 'literature',
 ]
 
-export class ScienceError extends Error {
-  constructor(message) {
-    super(message)
-    this.name = 'ScienceError'
-  }
-}
-
 export function sha256(value) {
   return createHash('sha256').update(value).digest('hex')
 }
@@ -49,91 +50,153 @@ export function slugify(name) {
   return base || `project-${Date.now()}`
 }
 
-export function researchRoot(workspace) {
-  return join(resolve(workspace), '.research')
-}
-
+// The single project-id gate. It refuses (never normalizes) anything that is not exactly one
+// directory name, and proves the resolved directory is really under .research/projects.
 export function projectPath(workspace, id) {
-  const root = researchRoot(workspace)
-  const safe = String(id ?? '').replace(/[^\p{Letter}\p{Number}._-]/gu, '')
-  if (!safe) throw new ScienceError('project id is required')
-  const path = resolve(root, 'projects', safe)
-  if (path !== resolve(root, 'projects', safe) || !path.startsWith(resolve(root, 'projects') + sep)) {
-    throw new ScienceError('project id escapes .research/projects')
-  }
-  return path
+  return resolveProjectDir(workspace, id)
 }
 
+/**
+ * Read and parse JSON, treating only a genuinely absent file as "no value".
+ * @param {string} path file to read
+ * @param {unknown} [fallback] returned only when the file does not exist
+ * @param {object} [io] io backend
+ */
 async function readJson(path, fallback = undefined, io = nodeIO) {
+  let text
   try {
-    return JSON.parse(await io.readText(path))
+    text = await io.readText(path)
   } catch (error) {
-    const missing = error?.code === 'ENOENT'
-      || error?.code === 'FS_NOT_FOUND'
-      || /not found/i.test(String(error?.message ?? ''))
-    if (fallback !== undefined && missing) return fallback
+    if (fallback !== undefined && isMissing(error)) return fallback
+    throw error
+  }
+  return JSON.parse(text)
+}
+
+/**
+ * Read a small state file together with the version token that guards a later write.
+ * `present: false` means the file is absent; anything else (permission denied, I/O error) throws.
+ * @param {string} path file to read
+ * @param {object} [io] io backend
+ * @returns {Promise<{ present: boolean, value: unknown, version: string | null }>}
+ */
+async function readVersionedJson(path, io = nodeIO) {
+  const state = await readTextVersioned(path, io)
+  if (!state.present) return { present: false, value: null, version: null }
+  return { present: true, value: JSON.parse(state.text), version: state.version }
+}
+
+async function readTextVersioned(path, io) {
+  if (typeof io.readTextVersioned === 'function') return io.readTextVersioned(path)
+  try {
+    return { present: true, text: await io.readText(path), version: null }
+  } catch (error) {
+    if (isMissing(error)) return { present: false, text: null, version: null }
     throw error
   }
 }
 
-async function writeJson(path, value, io = nodeIO) {
+/**
+ * Write JSON through a guard. The intent is mandatory in spirit: a caller that needs a guard and
+ * receives `version: null` must get an error rather than an unconditional overwrite, which is why
+ * the guard below refuses a null version instead of falling through.
+ * @param {string} path target file
+ * @param {unknown} value JSON-serializable state
+ * @param {object} [io] io backend
+ * @param {{ kind: string, version?: string }} [intent] FsWriteIntent
+ */
+async function writeJson(path, value, io = nodeIO, intent = undefined) {
   await io.mkdir(dirname(path))
-  await io.writeText(path, `${JSON.stringify(value, null, 2)}\n`)
+  return io.writeText(path, `${JSON.stringify(value, null, 2)}\n`, intent)
 }
 
 export async function createProject(workspace, { name, template = 'literature-review' }, io = nodeIO) {
   const label = String(name ?? '').trim()
   if (!label) throw new ScienceError('project name is required')
-  const root = researchRoot(workspace)
-  await io.mkdir(join(root, 'projects'))
-  let id = slugify(label)
-  let attempt = 1
-  while (await pathExists(projectPath(workspace, id), io)) {
-    id = `${slugify(label)}-${attempt++}`
+  await io.mkdir(join(researchRoot(workspace), 'projects'))
+  const base = slugify(label)
+  // The id is now reserved by a guarded write, not by a look-then-create loop. Two concurrent
+  // creates of the same name can no longer both observe "absent" and then overwrite each other:
+  // exactly one createIfAbsent wins, and the loser takes the next suffix.
+  const MAX_ATTEMPTS = 256
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    const id = attempt === 0 ? base : `${base}-${attempt}`
+    let dir
+    try {
+      dir = projectPath(workspace, id)
+    } catch (error) {
+      // A slug that is not a legal project id (reserved device name, over-long) is retried with a
+      // suffix instead of being silently rewritten into a different name.
+      if (error?.code === 'SCIENCE_INVALID_PROJECT_ID') continue
+      throw error
+    }
+    const project = {
+      id,
+      name: label,
+      template,
+      createdAt: new Date().toISOString(),
+      status: 'active',
+    }
+    try {
+      await writeJson(join(dir, 'project.json'), project, io, { kind: 'createIfAbsent' })
+    } catch (error) {
+      if (isGuardRefusal(error)) continue
+      throw error
+    }
+    await io.mkdir(join(dir, 'artifacts'))
+    await io.mkdir(join(dir, 'exports'))
+    return { project, path: relative(workspace, dir) }
   }
-  const dir = projectPath(workspace, id)
-  await io.mkdir(join(dir, 'artifacts'))
-  await io.mkdir(join(dir, 'exports'))
-  const project = {
-    id,
-    name: label,
-    template,
-    createdAt: new Date().toISOString(),
-    status: 'active',
-  }
-  await writeJson(join(dir, 'project.json'), project, io)
-  return { project, path: relative(workspace, dir) }
+  throw new ScienceError(`could not allocate a project id for ${JSON.stringify(label)} after ${MAX_ATTEMPTS} attempts`)
 }
 
-async function pathExists(path, io = nodeIO) {
-  try {
-    const info = await io.stat(path)
-    return info !== undefined
-  } catch (error) {
-    if (error?.code === 'ENOENT') return false
-    throw error
-  }
-}
-
-export async function listProjects(workspace, io = nodeIO) {
+/**
+ * List projects, and say what could not be read.
+ *
+ * A project.json that is unreadable because of an I/O or permission error throws: treating it as
+ * "there is no project here" is the failure mode this replaces. A project.json that exists but is
+ * not valid JSON is a damaged record, so it is reported in `problems` rather than swallowed.
+ * @param {string} workspace workspace root
+ * @param {object} [io] io backend
+ * @returns {Promise<{ projects: object[], problems: { id: string, state: string, detail: string }[] }>}
+ */
+export async function listProjectsDetailed(workspace, io = nodeIO) {
   const dir = join(researchRoot(workspace), 'projects')
   let entries = []
   try {
     entries = await io.readdir(dir)
   } catch (error) {
-    if (error?.code === 'ENOENT') return []
+    if (isMissing(error)) return { projects: [], problems: [] }
     throw error
   }
   const projects = []
+  const problems = []
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
     try {
       projects.push(await readJson(join(dir, entry.name, 'project.json'), undefined, io))
-    } catch {
-      // A partial project directory is visible as a gap, not fatal.
+    } catch (error) {
+      if (isMissing(error)) {
+        problems.push({ id: entry.name, state: 'project-json-missing', detail: 'project.json is absent' })
+        continue
+      }
+      if (!(error instanceof SyntaxError)) throw error
+      problems.push({ id: entry.name, state: 'project-json-unreadable', detail: error.message })
     }
   }
-  return projects.sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt)))
+  return {
+    projects: projects.sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt))),
+    problems,
+  }
+}
+
+/**
+ * @param {string} workspace workspace root
+ * @param {object} [io] io backend
+ * @returns {Promise<object[]>} readable project records, newest first
+ */
+export async function listProjects(workspace, io = nodeIO) {
+  return (await listProjectsDetailed(workspace, io)).projects
 }
 
 function unavailable(reason) {
@@ -150,15 +213,6 @@ function isCredential(path) {
   return CREDENTIAL_PATTERNS.some((pattern) => pattern.test(path))
 }
 
-function assertInside(base, candidate) {
-  const root = resolve(base)
-  const path = resolve(candidate)
-  if (path !== root && !path.startsWith(root + sep)) {
-    throw new ScienceError(`path escapes ${root}`)
-  }
-  return path
-}
-
 export async function recordArtifact(workspace, projectId, input = {}, io = nodeIO) {
   const dir = projectPath(workspace, projectId)
   const project = await readJson(join(dir, 'project.json'), null, io)
@@ -168,7 +222,7 @@ export async function recordArtifact(workspace, projectId, input = {}, io = node
   let bytes
   let originalName = null
   if (typeof input.source === 'string' && input.source.trim()) {
-    const source = assertInside(workspace, resolve(workspace, input.source))
+    const source = assertInside(workspace, resolve(workspace, input.source), 'artifact source')
     if (isCredential(source)) throw new ScienceError('refusing to record a credential-like file')
     bytes = await io.readBytes(source)
     originalName = basename(source)
@@ -179,12 +233,29 @@ export async function recordArtifact(workspace, projectId, input = {}, io = node
   }
   const digest = sha256(bytes)
   const artifactPath = join(dir, 'artifacts', digest)
-  if (!(await pathExists(artifactPath, io))) {
-    await io.writeBytes(artifactPath, bytes)
-  }
   const sidecarPath = join(dir, 'artifacts', `${digest}.json`)
+
+  // The pair (payload, sidecar) is a two-file transaction and the write order is fixed: payload
+  // first, sidecar second. A crash can therefore only leave "payload present / sidecar missing",
+  // which reads recognize as a torn pair instead of presenting half an artifact as whole.
+  const payloadState = await payloadBytesAt(artifactPath, io)
+  if (payloadState.present && sha256(payloadState.bytes) !== digest) {
+    throw integrityFailure(
+      `artifact payload ${digest} does not match its content address `
+      + `(the file hashes to ${sha256(payloadState.bytes)}); refusing to overwrite bytes that no longer match their id`,
+    )
+  }
   const existing = await readJson(sidecarPath, null, io)
-  if (existing) return { artifact: existing, path: relative(workspace, artifactPath), created: false }
+  if (!payloadState.present) await io.writeBytes(artifactPath, bytes)
+  if (existing) {
+    // Re-recording identical bytes is a no-op, except that it may heal an orphaned payload.
+    return {
+      artifact: existing,
+      path: relative(workspace, artifactPath),
+      created: false,
+      ...(payloadState.present ? {} : { healed: true }),
+    }
+  }
 
   const environment = input.environment ?? {
     platform: process.platform,
@@ -215,37 +286,130 @@ export async function recordArtifact(workspace, projectId, input = {}, io = node
       literature: face(input.literature, 'literature anchors were not recorded'),
     },
   }
-  await writeJson(sidecarPath, artifact, io)
+  try {
+    await writeJson(sidecarPath, artifact, io, { kind: 'createIfAbsent' })
+  } catch (error) {
+    if (!isGuardRefusal(error)) throw error
+    // A concurrent recorder of the same bytes got there first. That is a merge, not a conflict:
+    // the content address is the identity, so the two records describe the same bytes.
+    const winner = await readJson(sidecarPath, null, io)
+    if (!winner) throw error
+    return { artifact: winner, path: relative(workspace, artifactPath), created: false }
+  }
   return { artifact, path: relative(workspace, artifactPath), created: true }
 }
 
-export async function listArtifacts(workspace, projectId, io = nodeIO) {
+/**
+ * @param {string} path payload path
+ * @param {object} io io backend
+ * @returns {Promise<{ present: boolean, bytes: Buffer | undefined }>}
+ */
+async function payloadBytesAt(path, io) {
+  try {
+    return { present: true, bytes: await io.readBytes(path) }
+  } catch (error) {
+    if (isMissing(error)) return { present: false, bytes: undefined }
+    throw error
+  }
+}
+
+/**
+ * List the artifact records of one project, and classify what is wrong with the rest.
+ *
+ * An artifact is the pair (payload, sidecar). Three damaged shapes are reportable and each is
+ * named instead of being dropped:
+ *   - payload-without-sidecar : reachable after a crash between the two writes (payload goes first)
+ *   - sidecar-without-payload : someone removed or moved the bytes
+ *   - sidecar-unreadable      : the sidecar exists but is not JSON
+ * A read *error* (permission denied, I/O failure) is not a damaged shape and it is not an empty
+ * listing either: it throws.
+ * @param {string} workspace workspace root
+ * @param {string} projectId project id
+ * @param {object} [io] io backend
+ * @returns {Promise<{ artifacts: object[], problems: { artifactId: string, state: string, detail: string }[] }>}
+ */
+export async function listArtifactsDetailed(workspace, projectId, io = nodeIO) {
   const dir = join(projectPath(workspace, projectId), 'artifacts')
   let entries = []
   try {
     entries = await io.readdir(dir)
   } catch (error) {
-    if (error?.code === 'ENOENT') return []
+    if (isMissing(error)) return { artifacts: [], problems: [] }
     throw error
   }
-  const artifacts = []
+  // Names are matched case-insensitively because NTFS resolves "AB" and "ab" to the same file.
+  const payloads = new Set()
+  const sidecars = new Map()
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+    if (!entry.isFile()) continue
+    const match = entry.name.match(/^([0-9a-fA-F]{64})(\.json)?$/)
+    if (!match) continue
+    const key = match[1].toLowerCase()
+    if (match[2]) sidecars.set(key, entry.name)
+    else payloads.add(key)
+  }
+
+  const artifacts = []
+  const problems = []
+  for (const [key, name] of sidecars) {
     try {
-      artifacts.push(await readJson(join(dir, entry.name), undefined, io))
-    } catch {
-      // A sidecar with an interrupted write is skipped; the payload remains.
+      artifacts.push(await readJson(join(dir, name), undefined, io))
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      problems.push({ artifactId: key, state: 'sidecar-unreadable', detail: `sidecar is not valid JSON: ${error.message}` })
     }
   }
-  return artifacts.sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt)))
+  for (const key of payloads) {
+    if (sidecars.has(key)) continue
+    problems.push({
+      artifactId: key,
+      state: 'payload-without-sidecar',
+      detail: 'the payload exists but its sidecar does not; the pair is incomplete and export refuses it',
+    })
+  }
+  for (const key of sidecars.keys()) {
+    if (payloads.has(key)) continue
+    problems.push({
+      artifactId: key,
+      state: 'sidecar-without-payload',
+      detail: 'the sidecar exists but its payload does not; the recorded bytes cannot be verified',
+    })
+  }
+  return {
+    artifacts: artifacts.sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt))),
+    problems,
+  }
+}
+
+/**
+ * @param {string} workspace workspace root
+ * @param {string} projectId project id
+ * @param {object} [io] io backend
+ * @returns {Promise<object[]>} readable artifact records, newest first
+ */
+export async function listArtifacts(workspace, projectId, io = nodeIO) {
+  return (await listArtifactsDetailed(workspace, projectId, io)).artifacts
 }
 
 export async function getProvenance(workspace, projectId, artifactId, io = nodeIO) {
   const id = String(artifactId)
   if (!/^[0-9a-f]{64}$/.test(id)) throw new ScienceError(`invalid artifact id: ${artifactId}`)
   const dir = projectPath(workspace, projectId)
+  const artifactPath = join(dir, 'artifacts', id)
   const artifact = await readJson(join(dir, 'artifacts', `${id}.json`), null, io)
-  if (!artifact) throw new ScienceError(`unknown artifact: ${artifactId}`)
+  if (!artifact) {
+    // An absent sidecar means one of two very different things, so they are not merged into
+    // "unknown artifact": if the bytes are there, the pair is torn and something failed between
+    // the two writes.
+    const payload = await payloadBytesAt(artifactPath, io)
+    if (payload.present) {
+      throw tornArtifact(
+        `artifact payload has no sidecar: ${id} (torn pair: ${payload.bytes.byteLength} payload bytes exist `
+        + 'but the sidecar that records them is missing, so the artifact has no provenance and export refuses it)',
+      )
+    }
+    throw new ScienceError(`unknown artifact: ${artifactId}`)
+  }
   const snapshot = artifact.provenance?.review ?? unavailable('face was not recorded')
   // A review recorded after the artifact does not rewrite the immutable sidecar, so the
   // recorded review face is a creation-time snapshot. Derive the live face from
@@ -302,14 +466,21 @@ export async function getProvenance(workspace, projectId, artifactId, io = nodeI
   // (its manifest is rebuilt from whatever is on disk). Import always verified; reading did not.
   let payloadVerified = false
   let payloadBytes = null
+  let payloadState = 'absent'
   try {
-    const bytes = await io.readBytes(join(dir, 'artifacts', id))
+    const bytes = await io.readBytes(artifactPath)
     payloadBytes = bytes.byteLength
     payloadVerified = sha256(bytes) === id
-  } catch {
+    payloadState = payloadVerified ? 'verified' : 'mismatch'
+  } catch (error) {
+    if (!isMissing(error)) {
+      // A permission or I/O failure is not evidence that the payload is gone, so it is reported
+      // as its own state instead of being folded into "absent".
+      payloadState = 'unreadable'
+      payloadBytes = null
+      payloadVerified = false
+    }
     // A deleted payload is a verifiable "no", not an exception that hides the recorded faces.
-    payloadVerified = false
-    payloadBytes = null
   }
   return {
     artifactId: artifact.id,
@@ -321,6 +492,9 @@ export async function getProvenance(workspace, projectId, artifactId, io = nodeI
     // both are answered separately on purpose.
     payloadVerified,
     payloadBytes,
+    // verified | mismatch | absent | unreadable — "absent" and "unreadable" are different answers
+    // and a permission failure must never be read as "there is no payload".
+    payloadState,
     // Reported accounting, or an explicit statement that none was recorded. Never inferred.
     accounts: artifact.accounts ?? {
       status: 'unavailable',
@@ -369,14 +543,82 @@ function signReview(review) {  return sha256(JSON.stringify({
     authority: review.authority,
     template: review.template,
     auth: review.auth,
+    // Optional request key. `undefined` is dropped by JSON.stringify, so every signature written
+    // before this field existed still verifies byte-for-byte.
+    key: review.key,
     createdAt: review.createdAt,
   }))
 }
 
-export async function recordReview(workspace, projectId, artifactId, input = {}, io = nodeIO) {
+/**
+ * The rounds a review file currently holds, in order.
+ * A legacy single-record file (no `history`) contributes exactly one round and keeps every field
+ * it carried, including its signature, so the oldest round stays checkable.
+ * @param {object | null} existing stored review, if any
+ * @param {string} id artifact id
+ * @returns {object[]}
+ */
+function reviewHistory(existing, id) {
+  if (!existing) return []
+  if (Array.isArray(existing.history)) return existing.history
+  return [{
+    artifactId: existing.artifactId ?? id,
+    decision: existing.decision,
+    notes: existing.notes,
+    reviewer: existing.reviewer,
+    authority: existing.authority,
+    template: existing.template,
+    auth: existing.auth,
+    key: existing.key,
+    signature: existing.signature,
+    createdAt: existing.createdAt,
+  }]
+}
+
+function reviewDocument(artifactId, title, artifactChecksum, history) {
+  const head = history[history.length - 1] ?? {}
+  return {
+    artifactId,
+    title,
+    decision: head.decision,
+    notes: head.notes,
+    reviewer: head.reviewer,
+    authority: head.authority,
+    template: head.template,
+    auth: head.auth,
+    signature: head.signature,
+    artifactChecksum,
+    createdAt: head.createdAt,
+    round: history.length,
+    history,
+  }
+}
+
+const sleep = (ms) => new Promise((done) => { setTimeout(done, ms) })
+
+/**
+ * Append one review round.
+ *
+ * The append is a read-modify-write, so it is guarded by a compare-and-swap: the intent carries
+ * the version of the very state the new document was built from. Three rules follow from that and
+ * are each pinned by a test:
+ *   1. no silent overwrite — a lost race surfaces as SCIENCE_CAS_CONFLICT, never as "it worked";
+ *   2. a retry re-reads and rebuilds from what it finds, so a round another writer added in the
+ *      meantime survives and no round is recorded twice;
+ *   3. `idempotencyKey` makes a caller-level replay safe: the same request returns the recorded
+ *      round instead of appending a duplicate.
+ * @param {string} workspace workspace root
+ * @param {string} projectId project id
+ * @param {string} artifactId artifact checksum id
+ * @param {object} [input] decision, notes, reviewer, template, authority, identity, idempotencyKey
+ * @param {object} [io] io backend
+ * @param {{ maxAttempts?: number }} [options] bounded retry budget for write conflicts
+ */
+export async function recordReview(workspace, projectId, artifactId, input = {}, io = nodeIO, options = {}) {
   const id = String(artifactId)
   if (!/^[0-9a-f]{64}$/.test(id)) throw new ScienceError(`invalid artifact id: ${artifactId}`)
-  const artifact = await readJson(join(projectPath(workspace, projectId), 'artifacts', `${id}.json`), null, io)
+  const projectDir = projectPath(workspace, projectId)
+  const artifact = await readJson(join(projectDir, 'artifacts', `${id}.json`), null, io)
   if (!artifact) throw new ScienceError(`unknown artifact: ${artifactId}`)
   const decision = String(input.decision ?? '').trim()
   if (!REVIEW_DECISIONS.has(decision)) throw new ScienceError('review decision must be accept, revise or reject')
@@ -384,55 +626,75 @@ export async function recordReview(workspace, projectId, artifactId, input = {},
   if (!REVIEW_TEMPLATES.has(template)) throw new ScienceError('review template must be general, evidence or reproducibility')
   const authority = String(input.authority ?? 'reviewer').trim()
   if (!REVIEW_AUTHORITIES.has(authority)) throw new ScienceError('review authority must be author, reviewer or auditor')
-  const path = join(projectPath(workspace, projectId), 'reviews', `${id}.json`)
-  const existing = await readJson(path, null, io)
-  // A legacy single-record review has no `history`. Keep every field it did carry
-  // (including its signature) so the oldest round stays checkable instead of being
-  // rebuilt into an unsigned stub.
-  const prior = Array.isArray(existing?.history)
-    ? existing.history
-    : existing
-      ? [{
-        artifactId: existing.artifactId ?? id,
-        decision: existing.decision,
-        notes: existing.notes,
-        reviewer: existing.reviewer,
-        authority: existing.authority,
-        template: existing.template,
-        auth: existing.auth,
-        signature: existing.signature,
-        createdAt: existing.createdAt,
-      }]
-      : []
-  const entry = {
-    artifactId: id,
-    decision,
-    notes: String(input.notes ?? ''),
-    reviewer: String(input.identity?.sub ?? input.reviewer ?? ''),
-    authority,
-    template,
-    auth: input.identity ? { sub: input.identity.sub, mode: input.identity.mode, verified: input.identity.verified === true } : undefined,
-    createdAt: new Date().toISOString(),
+  const path = join(projectDir, 'reviews', `${id}.json`)
+  const requestKey = typeof input.idempotencyKey === 'string' && input.idempotencyKey.trim() !== ''
+    ? input.idempotencyKey.trim()
+    : undefined
+  const maxAttempts = Number.isInteger(options.maxAttempts)
+    ? Math.max(1, Math.min(options.maxAttempts, 64))
+    : 8
+
+  // Built once, so a retry appends the *same* round rather than a second copy of it.
+  let entry = null
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const state = await readVersionedJson(path, io)
+    const existing = state.present ? state.value : null
+    const recorded = reviewHistory(existing, id)
+
+    if (existing !== null) {
+      if (requestKey !== undefined) {
+        const replayed = recorded.find((round) => round?.key === requestKey)
+        if (replayed) {
+          return { review: existing, path: relative(workspace, path), applied: false, idempotent: true }
+        }
+      }
+      if (entry !== null && recorded.some((round) => round?.signature === entry.signature)) {
+        // An earlier attempt of this same call did land; the caller only failed to see it.
+        return { review: existing, path: relative(workspace, path), applied: true, idempotent: true }
+      }
+      if (state.version === null || state.version === undefined) {
+        throw new ScienceError(
+          'review append: the io backend reported no version for an existing review file, so the '
+          + 'append cannot be guarded; refusing to fall back to an unconditional overwrite',
+        )
+      }
+    }
+
+    if (entry === null) {
+      entry = {
+        artifactId: id,
+        decision,
+        notes: String(input.notes ?? ''),
+        reviewer: String(input.identity?.sub ?? input.reviewer ?? ''),
+        authority,
+        template,
+        auth: input.identity ? { sub: input.identity.sub, mode: input.identity.mode, verified: input.identity.verified === true } : undefined,
+        key: requestKey,
+        createdAt: new Date().toISOString(),
+      }
+      entry.signature = signReview(entry)
+    }
+
+    const history = [...recorded, entry]
+    const review = reviewDocument(id, artifact.title, artifact.checksum, history)
+    const intent = existing === null
+      ? { kind: 'createIfAbsent' }
+      : { kind: 'replaceIfVersion', version: state.version }
+    try {
+      await writeJson(path, review, io, intent)
+      return { review, path: relative(workspace, path), applied: true }
+    } catch (error) {
+      if (!isGuardRefusal(error)) throw error
+      // Someone else wrote first. Re-read on the next attempt; the version guard above is what
+      // makes "re-read and retry" safe, and the signature check is what makes it non-duplicating.
+      await sleep(8 + Math.floor(Math.random() * 24))
+    }
   }
-  entry.signature = signReview(entry)
-  const history = [...prior, entry]
-  const review = {
-    artifactId: id,
-    title: artifact.title,
-    decision: entry.decision,
-    notes: entry.notes,
-    reviewer: entry.reviewer,
-    authority: entry.authority,
-    template: entry.template,
-    auth: entry.auth,
-    signature: entry.signature,
-    artifactChecksum: artifact.checksum,
-    createdAt: entry.createdAt,
-    round: history.length,
-    history,
-  }
-  await writeJson(path, review, io)
-  return { review, path: relative(workspace, path) }
+  throw casConflict(
+    `review conflict: ${path} changed under ${maxAttempts} guarded append attempt(s). `
+    + 'Nothing was overwritten. Retry the call — rounds are identified by their signature and by '
+    + 'idempotencyKey, so a retry cannot duplicate a round that already landed.',
+  )
 }
 
 function malformedRound(index, reason) {
@@ -516,25 +778,52 @@ export async function verifyReview(workspace, projectId, artifactId, io = nodeIO
   }
 }
 
-export async function listReviews(workspace, projectId, io = nodeIO) {
+/**
+ * List the review records of one project, and report the unreadable ones.
+ * Same rule as artifacts: a damaged record is reported, an I/O failure throws.
+ * @param {string} workspace workspace root
+ * @param {string} projectId project id
+ * @param {object} [io] io backend
+ * @returns {Promise<{ reviews: object[], problems: { artifactId: string, state: string, detail: string }[] }>}
+ */
+export async function listReviewsDetailed(workspace, projectId, io = nodeIO) {
   const dir = join(projectPath(workspace, projectId), 'reviews')
   let entries = []
   try {
     entries = await io.readdir(dir)
   } catch (error) {
-    if (error?.code === 'ENOENT') return []
+    if (isMissing(error)) return { reviews: [], problems: [] }
     throw error
   }
   const reviews = []
+  const problems = []
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.json')) continue
     try {
       reviews.push(await readJson(join(dir, entry.name), undefined, io))
-    } catch {
-      // A partial review is a gap, not fatal.
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      problems.push({
+        artifactId: entry.name.replace(/\.json$/, ''),
+        state: 'review-unreadable',
+        detail: `review file is not valid JSON: ${error.message}`,
+      })
     }
   }
-  return reviews.sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt)))
+  return {
+    reviews: reviews.sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt))),
+    problems,
+  }
+}
+
+/**
+ * @param {string} workspace workspace root
+ * @param {string} projectId project id
+ * @param {object} [io] io backend
+ * @returns {Promise<object[]>} readable review records, newest first
+ */
+export async function listReviews(workspace, projectId, io = nodeIO) {
+  return (await listReviewsDetailed(workspace, projectId, io)).reviews
 }
 
 function tarHeader(name, size, mode = 0o644) {

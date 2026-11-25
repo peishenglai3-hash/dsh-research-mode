@@ -4,10 +4,11 @@
 // No DSH imports, no profile writes, no database. Client half is ./client.js.
 import {
   createProject, exportScience, getProvenance, importScience,
-  listArtifacts, listProjects, recordArtifact, listReviews, recordReview, verifyReview,
+  listArtifactsDetailed, listProjectsDetailed, recordArtifact, listReviewsDetailed, recordReview, verifyReview,
 } from './lib/store.js'
 import { reviewAuthMode, verifyReviewerToken } from './lib/auth.js'
 import { createHostIO } from './lib/io.js'
+import { resolveWorkspaceRoot } from './lib/paths.js'
 
 const MAX_TEXT = 200_000
 
@@ -69,7 +70,8 @@ const TOOLS = [
     [],
     async (_args, exec) => {
       const workspace = await workspaceRoot(exec)
-      return asText({ projects: await listProjects(workspace, await workspaceIO(workspace, exec)) })
+      const listed = await listProjectsDetailed(workspace, await workspaceIO(workspace, exec))
+      return asText(listed)
     },
     true,
   ),
@@ -108,7 +110,7 @@ const TOOLS = [
     ['projectId'],
     async (args, exec) => {
       const workspace = await workspaceRoot(exec)
-      return asText({ artifacts: await listArtifacts(workspace, args.projectId, await workspaceIO(workspace, exec)) })
+      return asText(await listArtifactsDetailed(workspace, args.projectId, await workspaceIO(workspace, exec)))
     },
     true,
   ),
@@ -181,7 +183,7 @@ const TOOLS = [
     ['projectId'],
     async (args, exec) => {
       const workspace = await workspaceRoot(exec)
-      return asText({ reviews: await listReviews(workspace, args.projectId, await workspaceIO(workspace, exec)) })
+      return asText(await listReviewsDetailed(workspace, args.projectId, await workspaceIO(workspace, exec)))
     },
     true,
   ),
@@ -222,8 +224,8 @@ async function workspaceRoot(exec) {
   const cwd = await service.ensure(exec.agent, exec.signal)
   // A research session is deliberately started with cwd = <workspace>/.research/projects/<id>.
   // Host tools still operate on the workspace root so there is exactly one .research tree.
-  const match = String(cwd).match(/^(.*)[/\\]\.research[/\\]projects[/\\][^/\\]+$/)
-  return match ? match[1] : cwd
+  // The rule lives in lib/paths.js so every caller in this package answers it identically.
+  return resolveWorkspaceRoot(cwd).workspace
 }
 
 let workingDirectoryGetter
