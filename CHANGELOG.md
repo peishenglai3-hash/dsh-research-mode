@@ -4,6 +4,36 @@ All notable changes to this repository. Versions here are **repository milestone
 individual npm packages carry their own versions (see each `plugins/active/*/package.json`), and a
 repository milestone does not imply every package moved.
 
+## [0.2.3] — 2026-11-25 — W05-D1a engineering baseline (unreleased)
+
+The environment-recovery milestone: make the existing bundles installable and make the capability
+numbers checkable. No evidence semantics changed.
+
+### Fixed
+
+- **`research-preset-cn-social` could not be installed.** Its `cordis.patch.yml` began with a UTF-8
+  BOM, so the overlay parser failed on line 1 and the installer rejected the package. The BOM is
+  stripped (five files carried one) and `tools/w05/check-packaging.mjs` now fails on a BOM or on a
+  non-UTF-8 overlay.
+- **The `engines.dsh` range was never the blocker.** `@deepseek-ai/dsh-app-boot`
+  (`src/plugin-compatibility.ts`) evaluates ranges with `includePrerelease: true`, so
+  `>=0.2.1-rc.2 <0.3.0` does admit `0.2.3-alpha.2`, and a genuine mismatch produces a warning plus an
+  exact-version exemption rather than a hard refusal. The range is therefore unchanged.
+
+### Added
+
+- `tools/w05/capability-snapshot.mjs` and `docs/w05/CAPABILITY-SNAPSHOT.json`: host version, profile,
+  preset, effective bundles, overlay digest and the exposed tool list, recorded together.
+- Isolated-profile verification: nine locally packed bundles install into a fresh `w05test` profile,
+  compose into the profile tree, and expose 22 `research_*` tools on boot (probe bundle under
+  `_audit/w05-d1/probe-bundle`).
+
+### Corrected, not deleted
+
+- `docs/w04/W04-PLAN.md` lists `accounts.claimLedger` as part of E2. The field is **not** present in
+  source (no `claimLedger` occurrence under `plugins/`). The original record is kept; this entry is
+  the correction, and the decision to implement or drop the field is still open.
+
 ## [0.2.2] — 2026-11-16 — claim ledger + accounting
 
 The first increment after the W04 vision review. Two ideas survived the eight critiques and the

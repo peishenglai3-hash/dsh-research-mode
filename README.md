@@ -24,7 +24,13 @@ first preset ships a Chinese social-science persona — but the evidence model i
 
 ## What it actually does
 
-Ten bundles, 24 tools, no third-party runtime dependencies (Node builtins only).
+Ten bundles, no third-party runtime dependencies (Node builtins only).
+
+Tool counts have three denominators and they are not interchangeable: **24** tool definitions exist
+in source, **22** are reachable from a reference profile (the two `research-phase2-exec` tools are
+deliberately not published), and **0** were mounted in the production Desktop profile when this was
+audited on 2026-11-24. A number without its host version, profile and preset is not a capability
+claim; `docs/w05/CAPABILITY-SNAPSHOT.json` records one such snapshot.
 
 | Bundle | What it provides |
 |---|---|
@@ -36,7 +42,7 @@ Ten bundles, 24 tools, no third-party runtime dependencies (Node builtins only).
 | `research-phase2-notebook` | Read-only `.ipynb` inspection: cells, execution counts, imports, reproducibility gaps |
 | `research-phase2-replay` | Read-only replay plan: artifacts, reviews, exports, gaps |
 | `research-preset` / `research-preset-cn-social` | Agent presets: evidence-first persona + reading guardrails |
-| `skills/` (10) | The discipline: literature review, evidence audit, review, reproduction, design, figures, narrative, litdb, environment |
+| `skills/` (10) | The discipline: literature review, evidence audit, review, reproduction, design, figures, narrative, litdb, environment. Repo-level: they are **not** inside the npm tarballs (see Packaging) |
 
 **Data layout** — everything lives in a plain directory you own:
 
@@ -80,7 +86,9 @@ node tools/w01/s1-check-skill-contracts.mjs    # skill <-> tool contract + mirro
 node tools/release/npm-preflight.mjs           # publication metadata (offline)
 ```
 
-All of these are zero-dependency Node scripts, and the same four run in CI on every push. They
+All of these are zero-dependency Node scripts. CI runs the same commands on every push (see
+`.github/workflows/verify.yml`), plus a packaging guard that fails on a UTF-8 BOM or a non-UTF-8
+bundle overlay. They
 exist because "it works" should be a command, not a claim. `tools/w01/verify-acceptance.mjs` adds
 13 acceptance checks, but one of them inspects a local harness profile directory and therefore
 FAILs (not skips) on a machine that has no such profile — that script is a local check, not a CI
@@ -122,7 +130,11 @@ than none.
 
 ## Status
 
-Early — `v0.1.2` ([CHANGELOG](./CHANGELOG.md)). The evidence layer and the local data layout are
+Early — repository milestone `0.2.2` ([CHANGELOG](./CHANGELOG.md)). The version has four layers and
+they do not move together: source `0.2.2`, npm `@peisheng_lai/dsh-research-host` `0.2.1`
+(0.2.2 is not published; publishing needs an interactive WebAuthn window), Desktop runtime
+`0.2.3-alpha.2`, and the PATH `dsh` CLI `0.1.7-rc.2` (a different install — do not use it to manage
+a Desktop profile). The evidence layer and the local data layout are
 exercised by a real acceptance suite and by CI; the reading/parsing path depends on an external PDF
 parser (Docling) and is documented as such, including its measured cost — conversions of the same
 two-page fixture took 115 s and 317 s, and the MCP surface exposes anchors but not page numbers.
@@ -137,9 +149,17 @@ ordinary packages (`dsh plugin --profile <name> add <pkg>`). A clone with absolu
 still works — see [`docs/INSTALL.md`](./docs/INSTALL.md). `research-phase2-exec` is intentionally
 **not** published: it executes code and has no per-tool authorization gate.
 
-Current versions: host `0.2.1`; hub, litdb, notebook and replay `0.1.1`; workspace and preset
-`0.2.0`; connectors and the Chinese social-science preset `0.1.0`. The evidence fixes in `0.1.2`
-live in the first five — the other four did not change.
+Current published versions: host `0.2.1` (source is `0.2.2` and is **not** published); hub, litdb,
+notebook and replay `0.1.1`; workspace and preset `0.2.0`; connectors and the Chinese social-science
+preset `0.1.0`. The evidence fixes in `0.1.2` live in the first five — the other four did not change.
+
+The bundles ship code and overlay patches only: no `package.json` `files` entry includes `skills/`,
+so installing from npm gives you the 22 tools without the discipline text. Add this repository's
+`skills/` through a skill root (for example `skill-filesystem`'s `customSkillDirs`) if you want both.
+
+Every bundle overlay must be UTF-8 **without** a BOM: a BOM made
+`research-preset-cn-social/cordis.patch.yml` fail to parse and the installer reject the package
+(2026-11-25). `node tools/w05/check-packaging.mjs plugins skills tools` enforces that.
 
 ## License
 

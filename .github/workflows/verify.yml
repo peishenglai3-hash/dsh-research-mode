@@ -62,3 +62,8 @@ jobs:
       # Static ARIA contract for the hub panel (with its own negative control).
       - name: Accessibility contract
         run: node tools/w04/check-a11y.mjs
+
+      # A UTF-8 BOM in a bundle overlay makes the installer reject the package
+      # (research-preset-cn-social, 2026-11-25). This checks every packaged text file.
+      - name: Packaging guard (no BOM, overlays are UTF-8)
+        run: node tools/w05/check-packaging.mjs plugins skills tools

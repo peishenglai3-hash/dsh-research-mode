@@ -96,3 +96,22 @@
 | 3 | `recall`/信心字段能否进 `.science` | **不采纳进入**。私有校准账本留在本地（v3 P4），不进归档；理由与 v3 一致：一旦进入证据链，它会被表演。记为**明确不做**。 |
 
 **另采纳 v3 的一条结构性警告**：理解检查点**不得**成为第八个 provenance 面。本轮所有"账"走附键 `accounts`，不新增面。
+
+---
+
+## 8. W05-D1a 纠偏记录（2026-11-25，保留上文，不删除）
+
+第 5 节 E2 与第 5 节验收第 2 条把 `accounts.claimLedger` 写成已交付内容。W05-D1a 核验结果：
+
+- `plugins/` 下 `claimLedger` 出现次数为 **0**；
+- `research-host/lib/store.js` 的 `accounts` 只有 `rights / producedBy / contributors / guarantor`。
+
+因此该验收条目状态改为 **NOT IMPLEMENTED**：原文保留，不改写历史；是否仍需要这个字段，
+由项目负责人在 W05-D1 之后决定——实现它属于新功能，不是修 bug。
+
+同批纠偏（均以 W05-D1a 实测为准）：
+
+- 工具数必须按三个分母陈述：**24 源码 / 22 参考配置 / 0 生产挂载**；
+- `skills/` 不在任何 npm 包的 `files` 内，装完是 22 工具 + 0 技能，需要技能根另行挂载；
+- CI 实际是 **8 步**，不是 README 旧文所说的"四条脚本"；
+- `engines.dsh` 不是安装阻塞：`dsh-app-boot` 用 `includePrerelease: true` 求值。
