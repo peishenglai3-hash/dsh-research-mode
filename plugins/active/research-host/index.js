@@ -140,6 +140,7 @@ const TOOLS = [
       template: { type: 'string', description: 'general | evidence | reproducibility; default general.' },
       authority: { type: 'string', description: 'author | reviewer | auditor; default reviewer. A declared role.' },
       reviewToken: { type: 'string', description: 'Verified reviewer token when RESEARCH_REVIEW_AUTH is virtual or oidc; required for accept in those modes.' },
+      idempotencyKey: { type: 'string', description: 'Optional caller key. Repeating the same key returns the recorded round instead of appending a duplicate one.' },
     },
     ['projectId', 'artifactId', 'decision'],
     async (args, exec) => {
@@ -157,6 +158,7 @@ const TOOLS = [
         template: args.template,
         authority: args.authority,
         identity,
+        idempotencyKey: args.idempotencyKey,
       }, await workspaceIO(workspace, exec)))
     },
   ),
