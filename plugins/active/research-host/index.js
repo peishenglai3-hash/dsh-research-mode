@@ -9,6 +9,7 @@ import {
 import { reviewAuthMode, verifyReviewerToken } from './lib/auth.js'
 import { createHostIO } from './lib/io.js'
 import { resolveWorkspaceRoot } from './lib/paths.js'
+import { stateTools } from './lib/state.js'
 
 const MAX_TEXT = 200_000
 
@@ -245,6 +246,20 @@ export function apply(ctx) {
     ? (workspace, exec) => createHostIO(ctx, exec, workspace)
     : undefined
   for (const definition of TOOLS) {
+    try {
+      ctx.effect(() => ctx.tools.register(definition), `research-core:tool:${definition.name}`)
+    } catch (error) {
+      ctx.logger?.warn?.(`research-core: failed to register ${definition.name}: ${String(error)}`)
+    }
+  }
+  // D4 (W06): multi-parent Research State. The definitions and their semantics live in
+  // lib/state.js; this file gains one loop and no new tool behaviour, so the ten
+  // registrations above are untouched.
+  const resolveState = async (exec) => {
+    const workspace = await workspaceRoot(exec)
+    return { workspace, io: await workspaceIO(workspace, exec) }
+  }
+  for (const definition of stateTools(resolveState)) {
     try {
       ctx.effect(() => ctx.tools.register(definition), `research-core:tool:${definition.name}`)
     } catch (error) {

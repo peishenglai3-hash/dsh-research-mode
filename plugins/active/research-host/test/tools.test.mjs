@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 
 import { apply } from '../index.js'
 
-test('host registers ten tools and strips a project cwd back to the workspace root', async () => {
+test('host registers the ten Phase-1 tools plus the state surface and strips a project cwd back to the workspace root', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'research-core-'))
   const projectCwd = join(workspace, '.research', 'projects', 'phase1')
   const registered = []
@@ -21,7 +21,22 @@ test('host registers ten tools and strips a project cwd back to the workspace ro
   }
   try {
     apply(ctx)
-    assert.equal(registered.length, 10)
+    const names = registered.map((tool) => tool.name)
+    // Set assertions, not a bare count. A tool added later must not turn this test into a
+    // number somebody edits; a tool that disappears must still fail it.
+    for (const name of [
+      'research_project_create', 'research_project_list', 'research_artifact_record',
+      'research_artifact_list', 'research_provenance_get', 'research_review_record',
+      'research_review_verify', 'research_review_list', 'research_science_export',
+      'research_science_import',
+    ]) {
+      assert.ok(names.includes(name), `missing Phase-1 tool: ${name}`)
+    }
+    assert.deepEqual(
+      names.filter((name) => name.startsWith('research_state_')).sort(),
+      ['research_state_draft', 'research_state_merge', 'research_state_record', 'research_state_tips'],
+    )
+    assert.equal(registered.length, names.length)
     const byName = Object.fromEntries(registered.map((tool) => [tool.name, tool]))
     const exec = { agent: {}, signal: AbortSignal.timeout(10_000) }
 
