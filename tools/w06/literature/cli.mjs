@@ -78,7 +78,7 @@ Options
 
 class UsageError extends Error {}
 
-const TAKES_VALUE = new Set(['--doi', '--arxiv', '--osf', '--url', '--pdf-url', '--root', '--mailto', '--limit', '--top', '--sort', '--out', '--manifest', '--from', '--query', '--record', '--file', '--quote', '--by', '--confirm', '--science', '--consent'])
+const TAKES_VALUE = new Set(['--doi', '--arxiv', '--osf', '--url', '--pdf-url', '--local-file', '--title', '--root', '--mailto', '--limit', '--top', '--sort', '--out', '--manifest', '--from', '--query', '--record', '--file', '--quote', '--by', '--confirm', '--science', '--consent'])
 
 function parseArgs(argv) {
   const options = { json: false, quiet: false, positional: [] }
@@ -102,6 +102,9 @@ function parseArgs(argv) {
 }
 
 function lookupFrom(options) {
+  if (options['pdf-url']) return { pdfUrl: options['pdf-url'] }
+  // T4: a file the caller already has. Absolute path, validated like any fetched file.
+  if (options['local-file']) return { localFile: resolve(options['local-file']), title: options.title ?? null, doi: options.doi ?? null }
   if (options.doi) return { doi: options.doi }
   if (options.arxiv) return { arxivId: options.arxiv }
   if (options.osf) return { osfId: options.osf }
