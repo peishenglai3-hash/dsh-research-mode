@@ -1,0 +1,14 @@
+# W06 D1-02 probe overlay: mount the repository `skills/` tree into the isolated
+# `w05test` profile through skill-filesystem's native `customSkillDirs`.
+#
+# Applied only as a CLI overlay (`dsh --profile w05test --patch <this file>`), so the
+# profile directory itself is never edited. The second insert is the D1-03 probe that
+# exercises the real host `ctx.fs` CAS (see probe-fs-cas/index.js).
+- id: skill-filesystem
+  config:
+    includeDefaultRoots: true
+    customSkillDirs:
+      - 'D:\DSH-Projects\dsh-research-mode-w06-runtime\skills'
+- insert:
+    - id: w06-fs-cas-probe
+      name: 'D:\DSH-Projects\dsh-research-mode-w06-runtime\tools\w06\runtime\probe-fs-cas\index.js'
