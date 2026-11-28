@@ -1,0 +1,19 @@
+# W06 D1-05 probe: can the headless bundle activate the installed research presets
+# with composition-only changes (no host source change)?
+#
+# Two gaps in the shipped headless composition, both visible in `--dump-config`:
+#   1. `preset-research` (@deepseek-ai/dsh-agent-preset) injects the `agentPresets`
+#      service, which only @deepseek-ai/dsh-agent-preset-registry provides -- and the
+#      headless bundle does not compose it, so the preset row stays pending forever.
+#   2. The headless bundle patches `credentials` (dsh-credentials-local) to
+#      `disabled: true` and disables `deepseek-account`, so the api-key route
+#      `deepseek-official` has no key unless DEEPSEEK_API_KEY is exported.
+#
+# This overlay supplies both without touching the profile or the host packages.
+- insert:
+    - id: agent-preset-registry
+      name: '@deepseek-ai/dsh-agent-preset-registry'
+      config:
+        default: research
+- id: credentials
+  disabled: false
