@@ -12,6 +12,7 @@ import { buildFulltextTargets, planFulltext, probeDoiLanding } from './fulltext.
 import { verifyFile, verifyMetadata } from './verify.js'
 import { appendEvent, commitRecord, findDuplicate, openStore, recordIdFor } from './store.js'
 import { errorBrief, normalizeArxivId, normalizeDoi, normalizeTitle } from './text.js'
+import { parseQuery, rankForQuery } from './relevance.js'
 
 export const STATES = Object.freeze([
   'FOUND',
@@ -203,17 +204,55 @@ export async function discover(lookup, deps, options = {}) {
     })
   }
   // Crossref keyword search is a poor relevance engine but a useful corroborator; its rows
-  // are included, ranked lower, and never allowed to outrank an OA candidate on score.
-  const candidates = mergeDiscovery([openalex, arxiv, crossref, socarxiv])
+  // are included and ranked on their own fit, never promoted because they are downloadable.
+  const merged = mergeDiscovery([openalex, arxiv, crossref, socarxiv])
+  // Ordering happens here and only here for a keyword search: by relevance to the query,
+  // with availability carried alongside and reported but not scored.
+  const ranking = rankForQuery(merged, parseQuery(query))
+  const candidates = orderByRanking(merged, ranking)
   const okChannels = channels.filter((entry) => entry.ok).length
   step(steps, 'discover', startedAt, {
     status: candidates.length ? 'FOUND' : 'FAILED',
-    detail: `${candidates.length} candidate(s) from ${okChannels}/${channels.length} channels`,
+    detail: `${candidates.length} candidate(s) from ${okChannels}/${channels.length} channels; ${ranking.measurable} relevance-measurable, ${ranking.notMeasurable} not lexically comparable`,
   })
   if (candidates.length === 0 && okChannels === 0) {
-    return { candidates, channels, steps, error: { reason: 'all_channels_failed', detail: channels.map((entry) => `${entry.channel}:${entry.error?.kind ?? 'unknown'}`).join(', ') } }
+    return { candidates, channels, steps, ranking, error: { reason: 'all_channels_failed', detail: channels.map((entry) => `${entry.channel}:${entry.error?.kind ?? 'unknown'}`).join(', ') } }
   }
-  return { candidates, channels, steps, error: candidates.length ? null : { reason: 'no_candidates', detail: `every channel answered but none matched "${query}"` } }
+  return { candidates, channels, steps, ranking, error: candidates.length ? null : { reason: 'no_candidates', detail: `every channel answered but none matched "${query}"` } }
+}
+
+/**
+ * Apply a relevance ordering to a candidate array, in place of the merge order.
+ *
+ * Mutates nothing but the array order: every candidate keeps its position in the result,
+ * including the ones with no declared full text and the ones whose relevance could not be
+ * measured. Dropping either class is the failure this whole change exists to prevent.
+ */
+export function orderByRanking(candidates, ranking) {
+  const position = new Map()
+  for (const entry of ranking.ranked) position.set(entry.candidate, entry)
+  for (const entry of ranking.notComparable) position.set(entry.candidate, entry)
+  const ordered = [...candidates].sort((left, right) => {
+    const a = position.get(left)
+    const b = position.get(right)
+    // Measured relevance first, ordered; unmeasurable afterwards, in their original order.
+    const aMeasured = a?.relevance !== null && a?.relevance !== undefined
+    const bMeasured = b?.relevance !== null && b?.relevance !== undefined
+    if (aMeasured && bMeasured) return b.relevance - a.relevance
+    if (aMeasured) return -1
+    if (bMeasured) return 1
+    return 0
+  })
+  return ordered.map((candidate) => {
+    const entry = position.get(candidate)
+    candidate.relevance = entry?.relevance ?? null
+    candidate.relevanceRank = entry?.rank ?? null
+    candidate.relevanceDimensions = entry ? Object.fromEntries(Object.entries(entry.dimensions).map(([name, dimension]) => [name, dimension?.score ?? null])) : null
+    candidate.relevanceReasons = entry?.reasons ?? []
+    candidate.availability = entry?.availability ?? null
+    candidate.comparability = entry?.comparability ?? null
+    return candidate
+  })
 }
 
 function emptyResult(request) {
@@ -231,6 +270,8 @@ function emptyResult(request) {
     channels: [],
     candidate: null,
     candidateCount: 0,
+    pickedBy: null,
+    ranking: null,
     dedupe: null,
     fulltext: null,
     download: null,
@@ -291,7 +332,14 @@ export async function runOne(request, options = {}) {
     result.status = 'FOUND'
     current = 'FOUND'
 
-    const candidate = pickBest(discovery.candidates)
+    // A keyword run chooses by relevance to what was asked. An identifier lookup has
+    // nothing to be relevant to, so pickBest falls back to reachability and the result says
+    // so in `pickedBy`.
+    const candidate = pickBest(discovery.candidates, { query: request.query })
+    result.pickedBy = candidate?.__pickedBy ?? null
+    result.ranking = discovery.ranking
+      ? { measurable: discovery.ranking.measurable, notMeasurable: discovery.ranking.notMeasurable, totalCandidates: discovery.ranking.totalCandidates, rankingUsed: discovery.ranking.rankingUsed, rankingIgnored: discovery.ranking.rankingIgnored }
+      : null
     result.candidate = summarizeCandidate(candidate)
     result.variantsSeen = discovery.candidates
       .filter((entry) => entry !== candidate && entry.doi !== candidate?.doi)
@@ -573,7 +621,14 @@ function summarizeCandidate(candidate) {
     oaStatus: candidate.oaStatus,
     versionType: candidate.versionType,
     channels: candidate.channels ?? [],
+    // Two numbers, never merged: what the query asked for vs what can be fetched.
     score: candidate.score ?? rankScore(candidate),
+    relevance: candidate.relevance ?? null,
+    relevanceRank: candidate.relevanceRank ?? null,
+    relevanceDimensions: candidate.relevanceDimensions ?? null,
+    availability: candidate.availability ?? null,
+    comparability: candidate.comparability ?? null,
+    pickedBy: candidate.__pickedBy ?? null,
   }
 }
 
