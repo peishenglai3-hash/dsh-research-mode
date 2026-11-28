@@ -1,78 +1,51 @@
 {
   "schema": "research/verification-report/0",
-  "generatedAt": "2026-11-28T09:47:26.191Z",
+  "generatedAt": "2026-11-28T10:19:58.796Z",
   "commit": {
-    "sha": "2b96c7c06c123e0c9b154c3debd1ea2413633855",
-    "tree": "4ff026a7bcdc9296b61ce8fa34c4560d04091fcc",
+    "sha": "8220de4124dbc4d90ef1217fe448c98d607c6649",
+    "tree": "dce8f72f317c81a93375a3e9a346a286f0336aff",
     "branch": "w06",
-    "dirty": true
+    "dirty": false
   },
   "host": {
     "dshVersion": "0.2.3-alpha.2",
     "profile": "w05test",
-    "preset": "web template + research bundles"
+    "preset": "web + research bundles (merged w06)"
   },
   "artifacts": [
     {
-      "name": "peisheng_lai-dsh-research-connectors-0.1.0.tgz",
-      "bytes": 7068,
-      "sha256": "a875964d6f7835bc0ef68bd1719cd7d5cb4dd89533e4a26f54864a9beba2ceb4"
-    },
-    {
-      "name": "peisheng_lai-dsh-research-host-0.2.2.tgz",
-      "bytes": 27378,
-      "sha256": "4048612903727483db88d712fba241941f109723c8e39ea6804ffb0038564923"
-    },
-    {
       "name": "peisheng_lai-dsh-research-host-0.2.3.tgz",
-      "bytes": 27378,
-      "sha256": "996be244ded7007a6efcedd844a3dc1c00360aeb3ba1d7cfe4dd20351f902364"
+      "bytes": 40622,
+      "sha256": "46772bc0f572cfcbf2fe92012d91018697163f82ee24b9006c071757ccca9a00"
     },
     {
-      "name": "peisheng_lai-dsh-research-hub-0.1.1.tgz",
-      "bytes": 6469,
-      "sha256": "2e10ce77f7861004027b97256a67c795a31c823439ac45381c5f982ebfcf2290"
+      "name": "peisheng_lai-dsh-research-host-0.2.4.tgz",
+      "bytes": 40622,
+      "sha256": "a5e58c2938e662c2440d3d7213b4d75f334d471eba8ea187bfabffff0b1589e3"
     },
     {
       "name": "peisheng_lai-dsh-research-literature-0.1.0.tgz",
-      "bytes": 39598,
-      "sha256": "17e5af01a827849f5b00d12cbbc5297bfc6574cf3499aa1b0b97569c5238c264"
+      "bytes": 81284,
+      "sha256": "56a0dfe27b057857e3a4d277eca930cd53043de2b0a3f013aed13e2284e7ffd8"
     },
     {
-      "name": "peisheng_lai-dsh-research-phase2-litdb-0.1.1.tgz",
-      "bytes": 3861,
-      "sha256": "b350c89033000b12d65f2fad150bcd37cc786db5730e99c53fd84caf53832311"
-    },
-    {
-      "name": "peisheng_lai-dsh-research-phase2-notebook-0.1.1.tgz",
-      "bytes": 2926,
-      "sha256": "d8454998b8ff9ce0f75fecce6d8003909f07cc2d6ae09f16fbdb726dc2928301"
-    },
-    {
-      "name": "peisheng_lai-dsh-research-phase2-replay-0.1.1.tgz",
-      "bytes": 2667,
-      "sha256": "e7a932e5e283551de30411448348c71f2daea4a168c0101bc0f26482c48656e1"
-    },
-    {
-      "name": "peisheng_lai-dsh-research-preset-0.2.0.tgz",
-      "bytes": 1562,
-      "sha256": "b8cca2fb48dafdf9b91515bcc47abf45eab968eee009e3023f7e3cdfd9c12f35"
-    },
-    {
-      "name": "peisheng_lai-dsh-research-preset-cn-social-0.1.0.tgz",
-      "bytes": 1688,
-      "sha256": "6f937b7b63ca60ad865054cee58e9bc386695c9d7e968e6fddee47e1db07b88b"
-    },
-    {
-      "name": "peisheng_lai-dsh-research-workspace-0.2.0.tgz",
-      "bytes": 10120,
-      "sha256": "ea633fc446141e0ca2cdfb91d34affb8ce0e934420a29ed6add2b517018df331"
+      "name": "peisheng_lai-dsh-research-literature-0.2.0.tgz",
+      "bytes": 81283,
+      "sha256": "8d76c2c4679a3a81da757257cb5da0953a903eec12537cb225bc3cce40fd586c"
     }
   ],
   "tools": {
-    "total": 31,
-    "researchCount": 27,
+    "total": 35,
+    "researchCount": 31,
     "research": [
+      "research_worldbank_indicator",
+      "research_datacite_search",
+      "research_ilostat_data",
+      "research_socarxiv_search",
+      "research_pku_dataverse_search",
+      "research_nbs_snapshot",
+      "research_openalex_search",
+      "research_crossref_search",
       "research_project_create",
       "research_project_list",
       "research_artifact_record",
@@ -83,14 +56,10 @@
       "research_review_list",
       "research_science_export",
       "research_science_import",
-      "research_worldbank_indicator",
-      "research_datacite_search",
-      "research_ilostat_data",
-      "research_socarxiv_search",
-      "research_pku_dataverse_search",
-      "research_nbs_snapshot",
-      "research_openalex_search",
-      "research_crossref_search",
+      "research_state_record",
+      "research_state_tips",
+      "research_state_merge",
+      "research_state_draft",
       "research_literature_discover",
       "research_literature_verify",
       "research_literature_fetch",
@@ -107,24 +76,24 @@
       "id": "tests",
       "command": "node tools/w03/run-tests.mjs",
       "exit": 0,
-      "ms": 1625,
-      "summary": "ℹ tests 176 · ℹ pass 176 · ℹ fail 0",
+      "ms": 2321,
+      "summary": "ℹ tests 270 · ℹ pass 270 · ℹ fail 0",
       "stdoutTail": [
-        "ℹ tests 176",
+        "ℹ tests 270",
         "ℹ suites 0",
-        "ℹ pass 176",
+        "ℹ pass 270",
         "ℹ fail 0",
         "ℹ cancelled 0",
         "ℹ skipped 0",
         "ℹ todo 0",
-        "ℹ duration_ms 1473.4153"
+        "ℹ duration_ms 2205.6415"
       ]
     },
     {
       "id": "containment",
       "command": "node tools/w01/probe-containment.mjs",
       "exit": 0,
-      "ms": 169,
+      "ms": 254,
       "summary": "PROBE RESULT: PASS (28 vectors, 28 executed, 0 skipped, 0 unexpected)",
       "stdoutTail": [
         "[OK  ] notebook: in-root ok.ipynb (positive)                ALLOWED   ",
@@ -134,14 +103,14 @@
         "[OK  ] host: provenance target id is a name (positive)      ALLOWED   ",
         "PROBE RESULT: PASS (28 vectors, 28 executed, 0 skipped, 0 unexpected)",
         "scope: published research-host / research-phase2-notebook / research-phase2-replay paths only",
-        "fixture: C:\\Users\\35636\\AppData\\Local\\Temp\\w05-containment-kiQXgC"
+        "fixture: C:\\Users\\35636\\AppData\\Local\\Temp\\w05-containment-5b1Ore"
       ]
     },
     {
       "id": "exec-containment",
       "command": "node tools/w01/probe-exec-containment.mjs",
       "exit": 0,
-      "ms": 79,
+      "ms": 100,
       "summary": "PROBE RESULT: PASS (12 vectors, 0 unexpected)",
       "stdoutTail": [
         "[OK  ] absolute C:\\Windows\\win.ini                      REFUSED — notebook path escapes project root: C:\\Windows\\win.ini",
@@ -158,7 +127,7 @@
       "id": "preflight",
       "command": "node tools/release/npm-preflight.mjs",
       "exit": 0,
-      "ms": 140,
+      "ms": 79,
       "summary": "NPM PREFLIGHT: PASS (111/111)",
       "stdoutTail": [
         "[PASS] research-workspace · engines.dsh — >=0.2.1-rc.2 <0.3.0",
@@ -175,17 +144,17 @@
       "id": "packaging",
       "command": "node tools/w05/check-packaging.mjs plugins skills tools",
       "exit": 0,
-      "ms": 449,
-      "summary": "ok: scanned 130 text files, no BOM",
+      "ms": 365,
+      "summary": "ok: scanned 188 text files, no BOM",
       "stdoutTail": [
-        "ok: scanned 130 text files, no BOM"
+        "ok: scanned 188 text files, no BOM"
       ]
     },
     {
       "id": "review-idempotency",
-      "command": "node tools/w05/evidence/probe-review-idempotency.mjs D:\\DSH-Projects\\dsh-research-mode-w06 C:\\Users\\35636\\AppData\\Local\\Temp\\w06-idem-Ozx3JD",
+      "command": "node tools/w05/evidence/probe-review-idempotency.mjs D:\\DSH-Projects\\dsh-research-mode-w06 C:\\Users\\35636\\AppData\\Local\\Temp\\w06-idem-7Fpbdw",
       "exit": 0,
-      "ms": 129,
+      "ms": 183,
       "summary": "\"verdict\": \"PASS\"",
       "stdoutTail": [
         "{",
