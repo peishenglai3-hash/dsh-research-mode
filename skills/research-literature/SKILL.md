@@ -19,9 +19,34 @@ description: Run a real literature loop — discover across OpenAlex/arXiv/Cross
 | 入口 | 用法 | 是否需要挂载 |
 |---|---|---|
 | Host 工具 | `research_literature_discover` / `_verify` / `_fetch` / `_ingest` / `_status` | 需要在 profile 中启用该 bundle |
-| CLI | `node tools/w05/literature/cli.mjs <search\|verify\|fetch\|ingest\|status>` | **不需要**挂载、不需要安装 |
+| CLI（V2，推荐） | `node tools/w06/literature/cli.mjs <search\|rank\|verify\|fetch\|ingest\|status\|anchors\|audit-url\|scan\|pack\|retained>` | **不需要**挂载、不需要安装 |
+| CLI（W05，保留） | `node tools/w05/literature/cli.mjs <search\|verify\|fetch\|ingest\|status\|run>` | 同上；按旧排序语义，仅用于 W05 回归 |
 
-CLI 与工具调用的是同一个 `plugins/active/research-literature/lib/pipeline.js`，行为一致；差别只在输出形态（工具返回 JSON 字符串，CLI 有 `--json`）。
+两个 CLI 与工具调用的是同一个 `plugins/active/research-literature/lib/pipeline.js`，行为一致；差别只在输出形态。
+
+### 合题性与可得性是两个字段，不是一件事
+
+`search` 的排序**只**看合题性：`topic` / `object` / `method` / `sourceType` / `time` 五维分列，每条带证据。
+可得性单独一列（`OPEN_FULLTEXT_DECLARED` / `OA_FLAGGED_NO_DECLARED_FILE` / `CLOSED` / `UNKNOWN`），
+**不参与**打分。所以：
+
+- 一篇切题但闭源的文献**会排在前面**，需要你自己去解决访问；
+- 一篇开放获取但与题无关的文献**不会**因为能下载而排在前面；
+- 想要"能拿到什么"，用 `--sort availability`——那是一次明确的选择，不是默认。
+
+网络语种不可比时（中文查询 vs 纯英文标题且桥没覆盖），返回 `relevance: null` 并单列，
+**不当成 0 分**。不要把"不可比"读成"不相关"。
+
+### 发现不下载
+
+`search` / `rank` 只发现，不写库、不下载。要文件必须再走 `fetch` / `ingest`。
+`ingest --local-file <绝对路径> --title "…"` 是 T4 用户本地材料，走同一套校验。
+
+### 身份不是"文件里出现 DOI"
+
+证据按位置分级：DOI / arXiv id / 标题词在**前 6000 字符**（front matter）才算强证据；
+只在参考文献区出现是**弱证据**，只会得到 `DOWNLOADED` + `reviewRequired`，
+必须人工核对后才能当成同一件作品。`anchors` 命令区分**页序**与**印刷页码**，印刷页码在人工确认前永远是候选。
 
 ## 状态语义（严格按证据升级，不跳级、不美化）
 

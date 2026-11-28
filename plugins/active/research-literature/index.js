@@ -85,19 +85,35 @@ async function storeRootFor(exec) {
 
 const DISCOVER = tool(
   'research_literature_discover',
-  'Discover a work across independent channels: OpenAlex, arXiv, Crossref, doi.org handle registry, SocArXiv/OSF preprints, and a supplied landing page\'s citation_* tags. Read-only (metadata only, no download). Returns every candidate with its channels, DOI/arXiv/OSF identifiers, OA status, declared PDF URL and per-channel timings so a reader can see which source said what.',
+  'Discover a work across independent channels: OpenAlex, arXiv, Crossref, doi.org handle registry, SocArXiv/OSF preprints, and a supplied landing page\'s citation_* tags. Read-only (metadata only, no download). A keyword query is ranked by RELEVANCE — topic, object, method, source type and time, each scored separately with its evidence — never by whether the work is downloadable; availability is reported in its own field next to every candidate and never enters the score. A high-relevance work with no open full text stays at its relevance position. Candidates whose script cannot be compared with the query are returned in a separate labelled block instead of being sorted as if they were irrelevant.',
   LOOKUP_PROPS,
   [],
   async (args) => {
     const lookup = lookupFrom(args)
     const result = await discover(lookup, defaultDeps(), { mailto: args.mailto, limit: args.limit })
+    const ranking = result.ranking ?? null
     return {
       lookup,
       error: result.error,
       channels: result.channels,
       steps: result.steps,
       candidateCount: result.candidates.length,
+      ranking: ranking
+        ? {
+            sort: ranking.sort,
+            measurable: ranking.measurable,
+            notMeasurable: ranking.notMeasurable,
+            used: ranking.rankingUsed,
+            ignored: ranking.rankingIgnored,
+          }
+        : null,
       candidates: result.candidates.slice(0, 25).map((candidate) => ({
+        relevance: candidate.relevance ?? null,
+        relevanceRank: candidate.relevanceRank ?? null,
+        relevanceParts: candidate.relevanceDimensions ?? null,
+        relevanceReasons: candidate.relevanceReasons ?? null,
+        availability: candidate.availability ?? null,
+        comparability: candidate.comparability ?? null,
         title: candidate.title,
         authors: candidate.authors,
         year: candidate.year,
@@ -111,9 +127,10 @@ const DISCOVER = tool(
         oaStatus: candidate.oaStatus,
         versionType: candidate.versionType,
         channels: candidate.channels,
-        score: candidate.score,
+        // The W05 acquisition-priority number, kept for continuity and labelled as what it is.
+        legacyAvailabilityScore: candidate.score,
       })),
-      note: 'Metadata only. Nothing was downloaded or written. A declared pdfUrl is a claim by the metadata source, not a verified file.',
+      note: 'Metadata only. Nothing was downloaded or written. A declared pdfUrl is a claim by the metadata source, not a verified file. `availability` describes what could be fetched and is not part of `relevance`.',
     }
   },
   true,
@@ -212,6 +229,10 @@ function shapeRun(result) {
     reason: result.reason,
     detail: result.detail,
     elapsedMs: result.elapsedMs,
+    // Why this work was chosen: relevance for a keyword query, fallback for an identifier
+    // lookup. Never "because it was downloadable".
+    pickedBy: result.pickedBy,
+    ranking: result.ranking,
     identity: result.identity,
     channels: result.channels,
     candidateCount: result.candidateCount,
@@ -221,7 +242,19 @@ function shapeRun(result) {
     fulltext: result.fulltext,
     download: result.download,
     verification: result.verification
-      ? { status: result.verification.status, format: result.verification.format, bytes: result.verification.bytes, evidence: result.verification.evidence, checks: result.verification.checks, inspection: result.verification.inspection }
+      ? {
+          status: result.verification.status,
+          format: result.verification.format,
+          bytes: result.verification.bytes,
+          evidence: result.verification.evidence,
+          checks: result.verification.checks,
+          inspection: result.verification.inspection,
+          // Graded identity evidence: which signal, and where in the document it was found.
+          identityLocator: result.verification.identityLocator ?? null,
+          reviewRequired: result.verification.reviewRequired ?? false,
+          // Instruction-shaped text in the document itself. Reported, never obeyed.
+          contentSafety: result.verification.contentSafety ?? null,
+        }
       : null,
     metadata: result.metadata ? { status: result.metadata.status, checks: result.metadata.checks, warnings: result.metadata.warnings, filledFrom: result.metadata.filledFrom } : null,
     record: result.record,
