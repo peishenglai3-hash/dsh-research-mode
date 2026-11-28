@@ -11,6 +11,7 @@
 // instead of a single opaque verdict.
 import { inspectDocument } from './formats.js'
 import { locateIdentityEvidence, knowledgeStatusFor } from './identity.js'
+import { scanForInjection } from './safety.js'
 import { looksLikeGate, normalizeArxivId, normalizeDoi, normalizeTitle, normalizeYear, titleSimilarity, tokenCoverage } from './text.js'
 
 const MIN_TITLE_UNITS = 8
@@ -247,6 +248,9 @@ export function verifyFile(buffer, identity) {
     },
     reviewRequired: hardFailures.length === 0 && !identityOk,
     reasons,
+    // The file's own text is untrusted. Scanning it here means every caller — tool, CLI,
+    // report — carries the finding, and none of them has to remember to look.
+    contentSafety: scanForInjection(text),
     // Stored with the record so a reader knows what was actually read, not what was hoped.
     inspection: {
       format: inspection.format,

@@ -19,6 +19,7 @@ import { dirname } from 'node:path'
 import { createGunzip, createInflate } from 'node:zlib'
 import { pipeline } from 'node:stream/promises'
 import { Transform } from 'node:stream'
+import { createGuardedLookup, screenRedirect, screenUrl } from './safety.js'
 
 export const DEFAULT_TIMEOUT_MS = 45_000
 export const DEFAULT_MAX_BYTES = 96 * 1024 * 1024
@@ -72,8 +73,15 @@ function statusIsRetryable(status) {
  *   'head'             → first `headBytes` bytes, rest drained
  *   'file'             → streamed to `filePath` through a sha256 transform
  *
- * Returns { url, status, headers, contentType, redirects, elapsedMs, body?, bytes, sha256? }
- * Throws HttpError for non-2xx, caps, timeouts and TLS problems.
+ * Every hop — the requested URL and each redirect target — is screened by `screenUrl` before
+ * a socket is opened, and the resolved address is checked again at connect time by
+ * `createGuardedLookup`. Both checks are needed: the first catches a metadata record that
+ * points at 127.0.0.1, the second catches a public hostname that resolves there.
+ *
+ * `allowPrivate: true` is the explicit, reviewable opt-out for a local fixture server.
+ *
+ * Returns { url, status, headers, contentType, redirects, elapsedMs, body?, bytes, sha256?, policy? }
+ * Throws HttpError (kind 'blocked_url' / 'blocked_address') when policy refuses.
  */
 export async function httpGet(url, options = {}) {
   const {
@@ -85,23 +93,46 @@ export async function httpGet(url, options = {}) {
     filePath = null,
     maxRedirects = MAX_REDIRECTS,
     signal = null,
+    allowPrivate = false,
+    lookupImpl = null,
     userAgent = 'dsh-research-literature/0.1 (+local research workspace)',
   } = options
   const startedAt = Date.now()
   const redirects = []
+  const screened = []
   let current = new URL(url)
+  const lookup = allowPrivate ? null : createGuardedLookup({ allowPrivate, lookupImpl })
 
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const verdict = screenUrl(current.toString(), { allowPrivate })
+    if (!verdict.ok) {
+      throw new HttpError(`URL refused by policy: ${verdict.violations.map((entry) => `${entry.code} (${entry.detail})`).join('; ')}`, {
+        kind: 'blocked_url',
+        url: current.toString(),
+        retryable: false,
+      })
+    }
+    screened.push({ hop, url: current.toString(), ok: true })
     const response = await requestOnce(current, {
       headers: { accept: '*/*', 'accept-encoding': 'identity', 'user-agent': userAgent, ...headers },
       timeoutMs,
       signal,
+      lookup,
     })
     // node's IncomingMessage exposes statusCode, not status. Reading `status` here yielded
     // undefined, which silently turned every redirect into an empty success response.
     const statusCode = response.statusCode ?? 0
     if (REDIRECT_STATUS.has(statusCode) && response.headers.location) {
       const next = new URL(response.headers.location, current)
+      const redirectVerdict = screenRedirect(current.toString(), next.toString(), { allowPrivate })
+      if (!redirectVerdict.ok) {
+        await drain(response)
+        throw new HttpError(`redirect refused by policy: ${redirectVerdict.violations.map((entry) => entry.detail).join('; ')}`, {
+          kind: 'blocked_redirect',
+          url: next.toString(),
+          retryable: false,
+        })
+      }
       redirects.push({ from: current.toString(), to: next.toString(), status: statusCode })
       await drain(response)
       current = next
@@ -126,6 +157,7 @@ export async function httpGet(url, options = {}) {
       contentLengthHeader: response.headers['content-length'] ?? null,
       contentEncoding: response.headers['content-encoding'] ?? 'identity',
       redirects,
+      policy: { enforced: true, allowPrivate, screened, redirectsChecked: redirects.length },
       elapsedMs: Date.now() - startedAt,
       ...decoded,
     }
@@ -137,7 +169,7 @@ export async function httpGet(url, options = {}) {
   })
 }
 
-function requestOnce(url, { headers, timeoutMs, signal }) {
+function requestOnce(url, { headers, timeoutMs, signal, lookup = null }) {
   const isHttps = url.protocol === 'https:'
   const agentModule = isHttps ? https : http
   return new Promise((resolve, reject) => {
@@ -146,15 +178,17 @@ function requestOnce(url, { headers, timeoutMs, signal }) {
       if (settled) return
       settled = true
       const { kind, retryable } = classifyNetworkError(error)
-      const kind2 = error?.message === 'request-timeout' ? 'timeout' : kind
+      const kind2 = error?.message === 'request-timeout' ? 'timeout' : error?.kind ?? kind
       reject(new HttpError(`${kind2}: ${error?.message ?? 'request failed'} (${url.toString()})`, {
         kind: kind2,
         url: url.toString(),
-        retryable: kind2 === 'timeout' ? true : retryable,
+        retryable: kind2 === 'timeout' ? true : error?.kind === 'blocked_address' ? false : retryable,
         cause: error,
       }))
     }
-    const request = agentModule.request(url, { method: 'GET', headers }, (response) => {
+    const requestOptions = { method: 'GET', headers }
+    if (lookup) requestOptions.lookup = lookup
+    const request = agentModule.request(url, requestOptions, (response) => {
       if (settled) {
         response.resume()
         return
