@@ -1,0 +1,73 @@
+{
+  "runResults": "_audit/w06/lit/retained-results.json",
+  "judgedAt": "2026-11-28T18:12:00+08:00",
+  "judgedBy": "Lit2",
+  "rubric": "docs/w06/literature/RETAINED-CRITERIA.md §1 — title/metadata only, no full text, downloadability is not evidence either way",
+  "note": "Labels below were assigned after seeing the run output (that is unavoidable for a retrieval set). The rubric and the pass thresholds were frozen before the run, in commit 9193e24; only the labels are new. Where a judgement was arguable, it is argued in `why`.",
+  "labels": {
+    "cn-01-county-teacher-divide": [
+      { "rank": 1, "label": "切题", "why": "教育信息化 + 县域 + 教师 三条同时在场；缺 数字鸿沟 这一议题词，但议题（信息化下的城乡/县域教师）成立" },
+      { "rank": 2, "label": "部分相关", "why": "教师数字素养 + 信息化教学，但没有县域/城乡对象" },
+      { "rank": 3, "label": "切题", "why": "教育数字化转型 + 乡村教师 + 数字素养，对象与议题都在" }
+    ],
+    "cn-02-atomization": [
+      { "rank": 1, "label": "切题", "why": "个体化 是查询核心议题；以保罗·霍普《重建》为中心，共同体 也在讨论范围内" },
+      { "rank": 2, "label": "部分相关", "why": "个体幸福与集体进步 触及个体/集体关系，但不是原子化研究" },
+      { "rank": 3, "label": "切题", "why": "去集体化 / 弱组织化 / 个体安全 —— 正是原子化议题的表述" }
+    ],
+    "cn-03-known-title": [
+      { "rank": 1, "label": "不切题", "why": "自然保护地 只对上标题末段；议题是实践教学体系，与 数字鸿沟/乡土文化 无关" },
+      { "rank": 2, "label": "不切题", "why": "只共享 评价/体系重构 的构词，对象是地方高校生涯教育" },
+      { "rank": 3, "label": "部分相关", "why": "自然保护地 + 评价 对上，但 数字鸿沟 与 乡土文化 缺失" }
+    ],
+    "cn-04-classic-primary": [
+      { "rank": 1, "label": "切题", "why": "《1844年经济学哲学手稿》+ 异化，原典与概念都在" },
+      { "rank": 2, "label": "切题", "why": "同一原典的异化问题研读" },
+      { "rank": 3, "label": "切题", "why": "同一原典的异化劳动思想" }
+    ],
+    "cn-05-empirical-panel": [
+      { "rank": 1, "label": "部分相关", "why": "CEPS + 教育 + 实证 都在，但 城乡 这一对象缺失（讲的是家庭教养与择校）" },
+      { "rank": 2, "label": "不切题", "why": "体育健康意识训练，只是撞上 education 一词" },
+      { "rank": 3, "label": "不切题", "why": "小学体育社团礼仪教育，与数字鸿沟/城乡无关" }
+    ],
+    "en-06-digital-divide-china": [
+      { "rank": 1, "label": "切题", "why": "digital divide/inclusion 与 education 同场" },
+      { "rank": 2, "label": "切题", "why": "The digital divide in China — 对象与议题都在" },
+      { "rank": 3, "label": "切题", "why": "third-level digital divide 系统综述" }
+    ],
+    "en-07-boltanski": [
+      { "rank": 1, "label": "部分相关", "why": "social critique 与 political action 对上，但主持人是 Bourdieu 而不是 Boltanski；同一问题域" },
+      { "rank": 2, "label": "切题", "why": "Recognition + System Justification + Reconstructive Critique —— 正是 Boltanski 的问题域" },
+      { "rank": 3, "label": "不切题", "why": "stress/depression 的多任务学习，只是撞上 recognition 一词" }
+    ],
+    "en-08-bourdieu": [
+      { "rank": 1, "label": "部分相关", "why": "Decision letter for \"Field, Capital, and Habitus…\" —— 讨论的是目标文章，但它本身是评审文书而不是文章" },
+      { "rank": 2, "label": "部分相关", "why": "同一文章的另一版 decision letter" },
+      { "rank": 3, "label": "部分相关", "why": "Review for 同一文章 —— 同样是评审产物" }
+    ],
+    "en-09-foucault": [
+      { "rank": 1, "label": "切题", "why": "Foucault + discourse + power，直接对应" },
+      { "rank": 2, "label": "切题", "why": "Foucault 与 discourse 专章" },
+      { "rank": 3, "label": "切题", "why": "Foucault on Discourse and Power/Knowledge" }
+    ]
+  },
+  "knownIssues": [
+    {
+      "id": "cn-03-known-title",
+      "finding": "以完整中文标题检索，目标文献没有返回；返回的是共享标题末段词（自然保护地/评价/重构）的其它文献。",
+      "evidence": "目标文献「数字鸿沟、乡土文化与自然保护地评价体系重构」在同日 G1-A 的 openalex 通道里出现过（见 raw/before-search-cn.json），说明它在本机可达的索引里存在，是中文标题检索路径没把它排上来。",
+      "notFixedBecause": "修法要么给中文标题做 CJK 分词+标题精确匹配通道，要么走 OpenAlex 的 title.search 参数；两者都是新功能，属下一轮，不在本轮冻结口径内改动。"
+    },
+    {
+      "id": "en-08-bourdieu",
+      "finding": "Crossref 的 peer-review 文书（Decision letter for … / Review for …）排名压过论文本身，且三条全占。",
+      "evidence": "三条 DOI 均形如 10.1162/qss_a_00232/v2/decision1、…/v1/review1。",
+      "notFixedBecause": "需要在来源类型维度里加一条『评审文书不是文章』的判定。加这条正好会用到本轮被它判错的样本，属调参，故留到下一轮并用独立标注验证。"
+    },
+    {
+      "id": "cn-05-empirical-panel",
+      "finding": "CEPS/城乡 这类数据集与对象词把体育教育类噪音一起拉进来，top-3 只有 1 条沾题。",
+      "notFixedBecause": "根因是通道召回质量（Crossref 关键词匹配），不是排序公式：正确的第 1 条已排在第 1。"
+    }
+  ]
+}

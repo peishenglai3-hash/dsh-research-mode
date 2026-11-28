@@ -10,6 +10,8 @@
 // function returns the individual checks it ran so a report can show which one failed
 // instead of a single opaque verdict.
 import { inspectDocument } from './formats.js'
+import { locateIdentityEvidence, knowledgeStatusFor } from './identity.js'
+import { scanForInjection } from './safety.js'
 import { looksLikeGate, normalizeArxivId, normalizeDoi, normalizeTitle, normalizeYear, titleSimilarity, tokenCoverage } from './text.js'
 
 const MIN_TITLE_UNITS = 8
@@ -55,6 +57,9 @@ export async function verifyMetadata(candidate, deps = {}) {
   }
 
   const units = titleUnits(identity.title)
+  // Retraction/correction is orthogonal to access: a retracted paper is still downloadable,
+  // and the record must say so instead of presenting it as current knowledge.
+  const knowledgeStatus = knowledgeStatusFor(candidate)
   checks.push(check('title_present', units.chars >= (units.cjk ? MIN_CJK_CHARS : MIN_TITLE_UNITS), `title="${String(identity.title ?? '').slice(0, 120)}" units=${units.chars}`))
   checks.push(check('year_present', Boolean(identity.year), `year=${identity.year}`))
 
@@ -98,26 +103,52 @@ export async function verifyMetadata(candidate, deps = {}) {
   }
 
   const hasStableIdentifier = Boolean(identity.doi || identity.arxivId || identity.osfId)
-  checks.push(check('stable_identifier', hasStableIdentifier, identity.stableId ?? 'none'))
+  // Reported, not gated. A registered identifier is the strongest basis but not the only one;
+  // `identity_established` below decides, and it accepts channel agreement.
+  checks.push(check('stable_identifier', hasStableIdentifier, identity.stableId ?? 'none (see identity_established)'))
   const authorsOk = identity.authors.length > 0
   if (!authorsOk) warnings.push('authors_missing_from_all_sources')
   checks.push(check('authors_present', authorsOk, `${identity.authors.length} author(s)`))
   checks.push(check('year_plausible', Boolean(identity.year && identity.year >= 1500 && identity.year <= 2100), `year=${identity.year}`))
 
   // A single-source, DOI-less, author-less record is not verified: there is nothing to
-  // check it against. Two channels agreeing on title+year is the fallback.
-  const titleAgreementAcrossChannels = (candidate.channels ?? []).length >= 2 && checks.find((entry) => entry.id === 'crossref_title_agreement')?.ok
-  const identityEstablished = hasStableIdentifier || titleAgreementAcrossChannels
-  checks.push(check('identity_established', identityEstablished, hasStableIdentifier ? `stable id ${identity.stableId}` : titleAgreementAcrossChannels ? 'two channels agree on title+year' : 'only one unverified source'))
+  // check it against. But a DOI is NOT the only way to establish an identity — Chinese
+  // social-science articles frequently have no registered DOI at all, and requiring one
+  // would make the whole Chinese-language literature permanently unverifiable. Two
+  // independent channels agreeing on title+year+authors is a real, checkable basis, and
+  // `mergeDiscovery` only puts two channels in one candidate when they already agreed.
+  const channels = [...new Set(candidate.channels ?? [])]
+  const multiChannel = channels.length >= 2
+  const identityEstablished = hasStableIdentifier || multiChannel
+  checks.push(check(
+    'identity_established',
+    identityEstablished,
+    hasStableIdentifier
+      ? `stable id ${identity.stableId}`
+      : multiChannel
+        ? `${channels.length} independent channels agree on this work: ${channels.join(', ')}`
+        : 'one source, no identifier: nothing to corroborate the title against',
+  ))
+  if (!hasStableIdentifier && multiChannel) warnings.push('no_registered_identifier_identity_from_channel_agreement')
+  // Reported, not gated: a retracted paper still *is* that paper (identity), and refusing it
+  // outright would hide a fact worth recording. It is surfaced on `knowledgeStatus` instead,
+  // and the state gate stays about identity and access only.
+  checks.push(check('no_retraction_notice', knowledgeStatus === 'current', knowledgeStatus === 'current' ? 'no retraction/correction notice in the metadata' : `metadata reports ${knowledgeStatus}`))
+  if (knowledgeStatus !== 'current') warnings.push(`knowledge_status_${knowledgeStatus}`)
 
-  const failedChecks = checks.filter((entry) => entry.id !== 'crossref_record' && entry.id !== 'doi_registered' && !entry.ok)
+  const INFORMATIONAL = new Set(['crossref_record', 'doi_registered', 'no_retraction_notice', 'stable_identifier'])
+  const failedChecks = checks.filter((entry) => !INFORMATIONAL.has(entry.id) && !entry.ok)
   const status = failedChecks.length === 0 ? 'METADATA_VERIFIED' : 'FAILED'
   const reasons = failedChecks.map((entry) => entry.id)
-  if (status === 'METADATA_VERIFIED' && (!doiHandle?.ok || !crossref?.candidates?.length) && !identity.arxivId && !identity.osfId) {
-    // A DOI that no agency confirms and no second source corroborates is not verified.
+  // If the identity rests on a DOI, two independent parties have to agree that the DOI
+  // exists: the registration agency (doi.org handle) or Crossref. A DOI that OpenAlex
+  // invented or normalized wrong fails here even though every other check passed.
+  const doiRestingUnconfirmed = Boolean(identity.doi) && !doiHandle?.ok && !crossref?.candidates?.length
+  if (status === 'METADATA_VERIFIED' && doiRestingUnconfirmed) {
     return {
       status: 'FAILED',
-      identity,
+      identity: { ...identity, knowledgeStatus },
+      knowledgeStatus,
       checks,
       warnings,
       filledFrom,
@@ -129,7 +160,8 @@ export async function verifyMetadata(candidate, deps = {}) {
 
   return {
     status,
-    identity,
+    identity: { ...identity, knowledgeStatus },
+    knowledgeStatus,
     checks,
     warnings,
     filledFrom,
@@ -160,7 +192,6 @@ export function verifyFile(buffer, identity) {
   const checks = []
   const evidence = []
   const reasons = []
-
   checks.push(check('non_empty', buffer.length > 1024, `${buffer.length} bytes`))
   const formatOk = inspection.format === 'pdf' || inspection.format === 'docx'
   checks.push(check('format_supported', formatOk, `sniffed=${inspection.format}`))
@@ -182,39 +213,44 @@ export function verifyFile(buffer, identity) {
   }
 
   const text = inspection.textSample ?? ''
-  const normalizedText = normalizeTitle(text)
+  // Identity evidence is graded by *where* in the document it appears. A DOI printed in a
+  // reference list is a citation, not an identifier, and treating it as one is how a wrong
+  // file gets ingested as the right paper. See identity.js locateIdentityEvidence().
+  const located = locateIdentityEvidence({ text, identity, xmpTitle: inspection.xmpTitle ?? null })
+  evidence.push(...located.evidence)
 
-  const doi = normalizeDoi(identity?.doi)
-  const doiInText = doi ? text.toLowerCase().includes(doi) : false
-  if (doi) evidence.push({ kind: doiInText ? 'doi_in_text' : 'doi_absent_from_text', detail: doi })
-
-  const xmp = inspection.xmpTitle ?? null
-  const metadataTitleSimilarity = xmp && identity?.title ? titleSimilarity(xmp, identity.title) : null
-  if (xmp && identity?.title) {
-    evidence.push({ kind: metadataTitleSimilarity >= 0.8 ? 'title_in_document_metadata' : 'title_differs_in_document_metadata', detail: `${xmp} (similarity ${metadataTitleSimilarity.toFixed(2)})` })
-  }
-
-  const coverage = identity?.title ? tokenCoverage(identity.title, normalizedText) : 0
-  if (identity?.title) evidence.push({ kind: coverage >= 0.6 ? 'title_tokens_in_text' : 'title_tokens_sparse_in_text', detail: `coverage=${coverage.toFixed(2)}` })
-
-  const arxiv = normalizeArxivId(identity?.arxivId)
-  const arxivInText = arxiv ? text.toLowerCase().includes(arxiv.replace(/v\d+$/, '').toLowerCase()) : false
-  if (arxiv) evidence.push({ kind: arxivInText ? 'arxiv_id_in_text' : 'arxiv_id_absent_from_text', detail: arxiv })
-
-  checks.push(check('identity_evidence', evidence.some((entry) => /^(doi_in_text|title_in_document_metadata|title_tokens_in_text|arxiv_id_in_text)$/.test(entry.kind)), evidence.map((entry) => entry.kind).join(',') || 'no readable text'))
+  const identityOk = located.verified
+  checks.push(check('identity_evidence', identityOk, located.verdict))
 
   const hardFailures = checks.filter((entry) => ['non_empty', 'format_supported', 'magic_ok', 'complete', 'not_gate_page'].includes(entry.id) && !entry.ok)
-  const identityOk = checks.find((entry) => entry.id === 'identity_evidence')?.ok
   for (const entry of hardFailures) reasons.push(entry.id)
-  if (!identityOk) reasons.push('identity_unverified')
+  if (!identityOk) reasons.push(located.weak.length > 0 ? 'identity_reference_zone_only' : 'identity_unverified')
 
   return {
+    // `reviewRequired` is set when the file looks like a real document but the only identity
+    // signals sit away from the front matter. That is precisely the case a human can settle
+    // in a few seconds and no rule here can settle at all.
     status: hardFailures.length === 0 && identityOk ? 'FILE_VERIFIED' : 'DOWNLOADED',
     format: inspection.format,
     bytes: buffer.length,
     checks,
     evidence,
+    identityLocator: {
+      frontMatterChars: located.frontMatterChars,
+      doiZone: located.doiZone,
+      arxivZone: located.arxivZone,
+      frontCoverage: located.frontCoverage,
+      allCoverage: located.allCoverage,
+      metadataTitleOk: located.metadataTitleOk,
+      strong: located.strong.map((entry) => ({ kind: entry.kind, zone: entry.zone ?? null })),
+      weak: located.weak.map((entry) => ({ kind: entry.kind, zone: entry.zone ?? null })),
+      verdict: located.verdict,
+    },
+    reviewRequired: hardFailures.length === 0 && !identityOk,
     reasons,
+    // The file's own text is untrusted. Scanning it here means every caller — tool, CLI,
+    // report — carries the finding, and none of them has to remember to look.
+    contentSafety: scanForInjection(text),
     // Stored with the record so a reader knows what was actually read, not what was hoped.
     inspection: {
       format: inspection.format,

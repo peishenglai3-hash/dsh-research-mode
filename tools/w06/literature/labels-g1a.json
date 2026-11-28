@@ -1,0 +1,21 @@
+{
+  "case": "g1a-cn-digital-divide-education",
+  "query": "中国城乡数字鸿沟 教育",
+  "capturedAt": "2026-11-28",
+  "capturedBy": "W05 CLI `node tools/w05/literature/cli.mjs search \"中国城乡数字鸿沟 教育\" --limit 10 --json`",
+  "rawFile": "raw/before-search-cn.json",
+  "provenance": "The ten judgements below were supplied by the team lead on 2026-11-28, before this lane wrote any ranking code. They are used here only to measure the before/after shift. They are NOT the retained evaluation set and were NOT used to choose dimension weights.",
+  "scale": ["高度切题", "切题", "部分相关", "边缘", "无关"],
+  "labels": [
+    { "match": "数字经济对城乡融合发展的影响分析", "label": "边缘", "note": "lead: 边缘（无教育）" },
+    { "match": "教育数字化转型背景下乡村教师", "label": "切题", "note": "lead: 切题" },
+    { "match": "数字经济驱动下的乡村产业结构转型与城乡差距", "label": "边缘", "note": "lead: 边缘（无教育）" },
+    { "match": "数字鸿沟、乡土文化与自然保护地", "label": "部分相关", "note": "lead: 部分相关" },
+    { "match": "Bridging the Digital Divide to Advance the Equity", "label": "切题", "note": "lead: 切题" },
+    { "match": "城乡青少年媒介使用的家庭环境差异", "label": "高度切题", "note": "lead: 高度切题" },
+    { "match": "2006中国数字鸿沟报告", "label": "切题", "note": "lead: 切题（背景）" },
+    { "match": "消除数字鸿沟 促进教育均衡化发展", "label": "高度切题", "note": "lead: 高度切题" },
+    { "match": "公共图书馆在美国缩小数字鸿沟中的作用", "label": "部分相关", "note": "lead: 部分相关" },
+    { "match": "信息化视野中的教育均衡发展", "label": "切题", "note": "lead: 切题" }
+  ]
+}

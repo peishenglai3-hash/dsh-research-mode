@@ -301,6 +301,11 @@ export function readZipEntries(buffer) {
 
 export function readZipEntry(buffer, entry) {
   const at = entry.localOffset
+  // A zip's central directory *declares* the inflated size. Trusting the declaration is how
+  // a 20-line archive claims 4 GiB and takes the process down; refusing early costs nothing.
+  if (Number.isFinite(entry.uncompressedSize) && entry.uncompressedSize > MAX_INFLATE_TOTAL) {
+    throw new Error(`declared uncompressed size ${entry.uncompressedSize} exceeds the ${MAX_INFLATE_TOTAL} byte parse budget`)
+  }
   if (at + 30 > buffer.length) throw new Error('zip local header out of range')
   if (!(buffer[at] === 0x50 && buffer[at + 1] === 0x4b && buffer[at + 2] === 0x03 && buffer[at + 3] === 0x04)) {
     throw new Error('zip local header signature mismatch')

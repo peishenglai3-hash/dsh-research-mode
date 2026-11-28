@@ -8,10 +8,13 @@
 // 5 results even when 2 of them die.
 import { getJson, getText, httpGet, withRetry } from './http.js'
 import { arxivById, crossrefByDoi, mergeDiscovery, osfByPreprintId, pickBest, rankScore, readLandingPage, resolveDoiHandle, searchArxiv, searchCrossref, searchOpenAlex, searchOsf, openAlexByDoi } from './sources.js'
-import { buildFulltextTargets, planFulltext, probeDoiLanding } from './fulltext.js'
+import { buildFulltextTargets, describeChain, planFulltext, probeDoiLanding } from './fulltext.js'
 import { verifyFile, verifyMetadata } from './verify.js'
 import { appendEvent, commitRecord, findDuplicate, openStore, recordIdFor } from './store.js'
+import { contentHashOf, identityBundle } from './identity.js'
+import { readFile } from 'node:fs/promises'
 import { errorBrief, normalizeArxivId, normalizeDoi, normalizeTitle } from './text.js'
+import { parseQuery, rankForQuery } from './relevance.js'
 
 export const STATES = Object.freeze([
   'FOUND',
@@ -203,17 +206,55 @@ export async function discover(lookup, deps, options = {}) {
     })
   }
   // Crossref keyword search is a poor relevance engine but a useful corroborator; its rows
-  // are included, ranked lower, and never allowed to outrank an OA candidate on score.
-  const candidates = mergeDiscovery([openalex, arxiv, crossref, socarxiv])
+  // are included and ranked on their own fit, never promoted because they are downloadable.
+  const merged = mergeDiscovery([openalex, arxiv, crossref, socarxiv])
+  // Ordering happens here and only here for a keyword search: by relevance to the query,
+  // with availability carried alongside and reported but not scored.
+  const ranking = rankForQuery(merged, parseQuery(query))
+  const candidates = orderByRanking(merged, ranking)
   const okChannels = channels.filter((entry) => entry.ok).length
   step(steps, 'discover', startedAt, {
     status: candidates.length ? 'FOUND' : 'FAILED',
-    detail: `${candidates.length} candidate(s) from ${okChannels}/${channels.length} channels`,
+    detail: `${candidates.length} candidate(s) from ${okChannels}/${channels.length} channels; ${ranking.measurable} relevance-measurable, ${ranking.notMeasurable} not lexically comparable`,
   })
   if (candidates.length === 0 && okChannels === 0) {
-    return { candidates, channels, steps, error: { reason: 'all_channels_failed', detail: channels.map((entry) => `${entry.channel}:${entry.error?.kind ?? 'unknown'}`).join(', ') } }
+    return { candidates, channels, steps, ranking, error: { reason: 'all_channels_failed', detail: channels.map((entry) => `${entry.channel}:${entry.error?.kind ?? 'unknown'}`).join(', ') } }
   }
-  return { candidates, channels, steps, error: candidates.length ? null : { reason: 'no_candidates', detail: `every channel answered but none matched "${query}"` } }
+  return { candidates, channels, steps, ranking, error: candidates.length ? null : { reason: 'no_candidates', detail: `every channel answered but none matched "${query}"` } }
+}
+
+/**
+ * Apply a relevance ordering to a candidate array, in place of the merge order.
+ *
+ * Mutates nothing but the array order: every candidate keeps its position in the result,
+ * including the ones with no declared full text and the ones whose relevance could not be
+ * measured. Dropping either class is the failure this whole change exists to prevent.
+ */
+export function orderByRanking(candidates, ranking) {
+  const position = new Map()
+  for (const entry of ranking.ranked) position.set(entry.candidate, entry)
+  for (const entry of ranking.notComparable) position.set(entry.candidate, entry)
+  const ordered = [...candidates].sort((left, right) => {
+    const a = position.get(left)
+    const b = position.get(right)
+    // Measured relevance first, ordered; unmeasurable afterwards, in their original order.
+    const aMeasured = a?.relevance !== null && a?.relevance !== undefined
+    const bMeasured = b?.relevance !== null && b?.relevance !== undefined
+    if (aMeasured && bMeasured) return b.relevance - a.relevance
+    if (aMeasured) return -1
+    if (bMeasured) return 1
+    return 0
+  })
+  return ordered.map((candidate) => {
+    const entry = position.get(candidate)
+    candidate.relevance = entry?.relevance ?? null
+    candidate.relevanceRank = entry?.rank ?? null
+    candidate.relevanceDimensions = entry ? Object.fromEntries(Object.entries(entry.dimensions).map(([name, dimension]) => [name, dimension?.score ?? null])) : null
+    candidate.relevanceReasons = entry?.reasons ?? []
+    candidate.availability = entry?.availability ?? null
+    candidate.comparability = entry?.comparability ?? null
+    return candidate
+  })
 }
 
 function emptyResult(request) {
@@ -231,6 +272,8 @@ function emptyResult(request) {
     channels: [],
     candidate: null,
     candidateCount: 0,
+    pickedBy: null,
+    ranking: null,
     dedupe: null,
     fulltext: null,
     download: null,
@@ -277,7 +320,34 @@ export async function runOne(request, options = {}) {
 
   try {
     // --- 1. discover -------------------------------------------------------------
-    const discovery = await discover(request, deps, { mailto: options.mailto, limit: options.limit })
+    // Local material (T4) is the one lookup with nothing to discover: the caller already has
+    // the file. It still goes through verification, and its rights stay unknown.
+    const discovery = request.localFile
+      ? {
+          direct: true,
+          channels: [{ channel: 'local-file', ok: true, count: 1, elapsedMs: 0, attempts: [], error: null }],
+          steps: [{ step: 'discover', status: 'FOUND', elapsedMs: 0, detail: `local material: ${request.localFile}` }],
+          candidates: [{
+            title: request.title ?? null,
+            authors: request.authors ?? [],
+            year: request.year ?? null,
+            venue: null,
+            doi: request.doi ?? null,
+            arxivId: null,
+            osfId: null,
+            stableId: null,
+            landingUrl: null,
+            pdfUrl: null,
+            localFilePath: request.localFile,
+            isOa: null,
+            oaStatus: 'unknown',
+            versionType: 'unknown',
+            license: request.license ?? null,
+            channels: ['local-file'],
+          }],
+          error: null,
+        }
+      : await discover(request, deps, { mailto: options.mailto, limit: options.limit })
     result.steps.push(...discovery.steps)
     result.channels = discovery.channels
     result.candidateCount = discovery.candidates.length
@@ -291,7 +361,14 @@ export async function runOne(request, options = {}) {
     result.status = 'FOUND'
     current = 'FOUND'
 
-    const candidate = pickBest(discovery.candidates)
+    // A keyword run chooses by relevance to what was asked. An identifier lookup has
+    // nothing to be relevant to, so pickBest falls back to reachability and the result says
+    // so in `pickedBy`.
+    const candidate = pickBest(discovery.candidates, { query: request.query })
+    result.pickedBy = candidate?.__pickedBy ?? null
+    result.ranking = discovery.ranking
+      ? { measurable: discovery.ranking.measurable, notMeasurable: discovery.ranking.notMeasurable, totalCandidates: discovery.ranking.totalCandidates, rankingUsed: discovery.ranking.rankingUsed, rankingIgnored: discovery.ranking.rankingIgnored }
+      : null
     result.candidate = summarizeCandidate(candidate)
     result.variantsSeen = discovery.candidates
       .filter((entry) => entry !== candidate && entry.doi !== candidate?.doi)
@@ -307,19 +384,19 @@ export async function runOne(request, options = {}) {
     // --- 2. verify metadata ------------------------------------------------------
     const verifyStart = now()
     if (discovery.direct) {
-      // Nothing to verify: the caller handed us a URL and no identity claims. The file
-      // check downstream is the only evidence, and the record says exactly that.
+      // Nothing to verify: the caller handed us a URL (or a local file) and no identity claims.
+      // The file check downstream is the only evidence, and the record says exactly that.
       result.metadata = {
         status: 'SKIPPED',
-        reason: 'direct_url_no_metadata',
-        identity: { title: candidate.title ?? null, authors: [], year: null, venue: null, doi: null, arxivId: null, osfId: null, stableId: null, channels: ['direct-url'], landingUrl: null, versionType: 'unknown' },
+        reason: request.localFile ? 'local_material_no_metadata' : 'direct_url_no_metadata',
+        identity: { title: candidate.title ?? null, authors: candidate.authors ?? [], year: candidate.year ?? null, venue: candidate.venue ?? null, doi: candidate.doi ?? null, arxivId: candidate.arxivId ?? null, osfId: candidate.osfId ?? null, stableId: candidate.stableId ?? null, channels: candidate.channels ?? ['direct-url'], landingUrl: null, versionType: 'unknown', knowledgeStatus: 'unknown' },
         checks: [],
-        warnings: ['no_metadata_for_direct_url'],
+        warnings: [request.localFile ? 'no_metadata_for_local_material' : 'no_metadata_for_direct_url'],
         reasons: [],
         filledFrom: {},
       }
       result.identity = result.metadata.identity
-      step(result.steps, 'verify_metadata', verifyStart, { status: 'SKIPPED', detail: 'direct URL supplied: no identity claims to verify' })
+      step(result.steps, 'verify_metadata', verifyStart, { status: 'SKIPPED', detail: request.localFile ? 'local material supplied: no identity claims to verify' : 'direct URL supplied: no identity claims to verify' })
     } else {
       const metadata = await verifyMetadata(candidate, deps)
       result.metadata = metadata
@@ -366,6 +443,53 @@ export async function runOne(request, options = {}) {
       result.dedupe = { duplicate: false, matchedRecordId: null, match: null, reused: false, skippedDownload: false }
     }
 
+    // --- 4. local material (T4) --------------------------------------------------
+    // A file the caller already has. No network, no resolver, and rights are unknown unless
+    // declared — which is why a review pack built from one can only ever be reference-only.
+    if (request.localFile) {
+      const resolveStart = now()
+      let localBytes = null
+      try {
+        localBytes = await readFile(String(request.localFile))
+      } catch (error) {
+        transition('FAILED')
+        result.reason = 'local_file_unreadable'
+        result.detail = errorBrief(error)
+        step(result.steps, 'resolve_fulltext', resolveStart, { status: 'FAILED', detail: `local file unreadable: ${errorBrief(error)}` })
+        return finish(result, startedAt, store, runId)
+      }
+      result.fulltext = {
+        outcome: 'download',
+        tier: 'T4',
+        reason: null,
+        detail: `local material ${request.localFile} (${localBytes.length} bytes)`,
+        targets: [{ url: null, kind: 'local-file', tier: 'T4', note: 'caller-supplied file on disk' }],
+        chain: describeChain([{ tier: 'T4' }], { attempted: ['T4'], outcome: 'local' }),
+        landing: null,
+      }
+      step(result.steps, 'resolve_fulltext', resolveStart, { status: 'FULLTEXT_AVAILABLE', detail: `T4 local material, ${localBytes.length} bytes` })
+      transition('FULLTEXT_AVAILABLE')
+      result.download = {
+        attempted: 0,
+        log: [],
+        succeeded: true,
+        url: null,
+        finalUrl: null,
+        contentType: null,
+        bytes: localBytes.length,
+        sha256: contentHashOf(localBytes),
+        versionType: 'unknown',
+        fetchedAt: new Date().toISOString(),
+        tier: 'T4',
+        source: 'user_local_material',
+      }
+      step(result.steps, 'download', now(), { status: 'DOWNLOADED', detail: `${localBytes.length} bytes read from ${request.localFile}; nothing fetched` })
+      transition('DOWNLOADED')
+      // From here on the local file follows exactly the same validation and ingest path as a
+      // fetched one: a local file is not trusted just because the caller supplied it.
+      return await verifyAndIngest({ result, buffer: localBytes, request, store, options, startedAt, runId, transition, step })
+    }
+
     // --- 4. resolve a compliant full text ---------------------------------------
     const resolveStart = now()
     const targets = buildFulltextTargets(candidate)
@@ -377,6 +501,10 @@ export async function runOne(request, options = {}) {
     }
     result.fulltext = {
       outcome: plan.outcome,
+      // Which rung of the degradation chain this resolution sits on, and which rungs were not
+      // available at all. `T5` is declared and not implemented; saying so is the point.
+      tier: plan.targets?.[0]?.tier ?? null,
+      chain: describeChain(plan.targets ?? targets, { attempted: (plan.targets ?? targets).map((target) => target.tier), outcome: plan.outcome }),
       reason: plan.reason ?? null,
       detail: plan.detail ?? null,
       targets: plan.targets ?? targets,
@@ -468,77 +596,11 @@ export async function runOne(request, options = {}) {
     }
     transition('DOWNLOADED')
 
-    // --- 6. validate the bytes ---------------------------------------------------
-    const verifyFileStart = now()
-    const buffer = downloaded.response.body
-    const fileVerification = verifyFile(buffer, result.metadata.identity)
-    result.verification = fileVerification
-    step(result.steps, 'verify_file', verifyFileStart, {
-      status: fileVerification.status,
-      detail: `${fileVerification.format} ${fileVerification.bytes} bytes; evidence=[${fileVerification.evidence.map((entry) => entry.kind).join(',')}]`,
-      checks: fileVerification.checks,
-    })
-    if (fileVerification.status !== 'FILE_VERIFIED') {
-      transition('FAILED')
-      result.reason = fileVerification.reasons.includes('not_a_document') ? 'downloaded_not_a_document' : `file_${fileVerification.reasons.join('_')}`
-      result.detail = fileVerification.checks.filter((entry) => !entry.ok).map((entry) => `${entry.id}: ${entry.detail}`).join('; ')
-      // The bytes are not ingested. A short fingerprint is kept for the report instead.
-      result.download.rejectedSample = buffer.subarray(0, 160).toString('utf8').replace(/\s+/g, ' ')
-      return finish(result, startedAt, store, runId)
-    }
-    transition('FILE_VERIFIED')
-
-    // --- 7. ingest ---------------------------------------------------------------
-    if (!store || options.skipIngest) {
-      result.detail = 'download and file verification completed; ingest skipped by request'
-      result.status = 'FILE_VERIFIED'
-      current = 'FILE_VERIFIED'
-      return finish(result, startedAt, store, runId)
-    }
-    const ingestStart = now()
-    const recordId = recordIdFor(result.metadata.identity)
-    const meta = {
-      recordId,
-      runId,
-      identityKey: recordIdentityKey(result.metadata.identity),
-      identity: result.metadata.identity,
-      request: { ...request },
-      metadata: { status: result.metadata.status, checks: result.metadata.checks, warnings: result.metadata.warnings, filledFrom: result.metadata.filledFrom ?? {} },
-      candidate: summarizeCandidate(candidate),
-      variantsSeen: result.variantsSeen,
-      channels: result.channels.map((entry) => ({ channel: entry.channel, ok: entry.ok, count: entry.count ?? 0, elapsedMs: entry.elapsedMs })),
-      download: {
-        url: result.download.url,
-        finalUrl: result.download.finalUrl,
-        contentType: result.download.contentType,
-        bytes: result.download.bytes,
-        sha256: result.download.sha256,
-        fetchedAt: result.download.fetchedAt,
-        versionType: result.download.versionType,
-        retried: result.download.log.some((entry) => entry.retried),
-      },
-      verification: {
-        status: fileVerification.status,
-        format: fileVerification.format,
-        evidence: fileVerification.evidence,
-        checks: fileVerification.checks,
-        inspection: fileVerification.inspection,
-      },
-      steps: result.steps,
-      status: 'INGESTED',
-    }
-    const committed = await commitRecord(store, { meta, payloadBuffer: buffer, payloadExtension: fileVerification.format })
-    result.record = {
-      recordId,
-      sha256: committed.payload.sha256,
-      bytes: committed.payload.bytes,
-      payloadPath: committed.payload.path,
-      metaPath: store.meta(recordId),
-      reused: false,
-    }
-    step(result.steps, 'ingest', ingestStart, { status: 'INGESTED', detail: `record ${recordId} with payload.${committed.payload.extension} (${committed.payload.bytes} bytes)` })
-    transition('INGESTED')
-    return finish(result, startedAt, store, runId)
+    // --- 6/7. validate the bytes, then ingest -------------------------------------
+    // Shared with the local-material path so a caller-supplied file is checked exactly like
+    // a fetched one. step and 	ransition are passed in because they close over this run's
+    // ledger, which is what keeps one ordered account of what happened.
+    return await verifyAndIngest({ result, buffer: downloaded.response.body, request, candidate, store, options, startedAt, runId, transition, step })
   } catch (error) {
     result.status = 'FAILED'
     current = 'FAILED'
@@ -547,6 +609,107 @@ export async function runOne(request, options = {}) {
     result.steps.push({ step: 'internal_error', elapsedMs: now() - startedAt, status: 'FAILED', detail: errorBrief(error) })
     return finish(result, startedAt, store, runId)
   }
+}
+
+/**
+ * Steps 6 and 7: validate the bytes, then ingest.
+ *
+ * Extracted so the local-material path (T4) and the fetched path run the *same* checks. A file
+ * the caller supplied gets no shortcut: it is screened for format, completeness, gate pages and
+ * identity exactly like a downloaded one, because "it is my own file" is a claim about
+ * provenance, not about the bytes.
+ */
+async function verifyAndIngest({ result, buffer, request, candidate, store, options, startedAt, runId, transition, step }) {
+  const verifyFileStart = now()
+  const fileVerification = verifyFile(buffer, result.metadata.identity)
+  result.verification = fileVerification
+  step(result.steps, 'verify_file', verifyFileStart, {
+    status: fileVerification.status,
+    detail: `${fileVerification.format} ${fileVerification.bytes} bytes; evidence=[${fileVerification.evidence.map((entry) => entry.kind).join(',')}]`,
+    checks: fileVerification.checks,
+  })
+  if (fileVerification.status !== 'FILE_VERIFIED') {
+    transition('FAILED')
+    result.reason = fileVerification.reasons.includes('not_a_document')
+      ? 'downloaded_not_a_document'
+      : fileVerification.reasons.includes('identity_reference_zone_only')
+        ? 'identity_reference_zone_only'
+        : `file_${fileVerification.reasons.join('_')}`
+    result.detail = fileVerification.checks.filter((entry) => !entry.ok).map((entry) => `${entry.id}: ${entry.detail}`).join('; ')
+    // The bytes are not ingested. A short fingerprint is kept for the report instead.
+    result.download.rejectedSample = buffer.subarray(0, 160).toString('utf8').replace(/\s+/g, ' ')
+    return finish(result, startedAt, store, runId)
+  }
+  transition('FILE_VERIFIED')
+
+  if (!store || options.skipIngest) {
+    result.detail = 'download and file verification completed; ingest skipped by request'
+    return finish(result, startedAt, store, runId)
+  }
+
+  const ingestStart = now()
+  const recordId = recordIdFor(result.metadata.identity)
+  const kinds = identityBundle({ candidate: result.metadata.identity, buffer, download: result.download })
+  const meta = {
+    recordId,
+    runId,
+    // Four identifiers, four questions — stored separately so nothing downstream has to
+    // guess which one a field means. See lib/identity.js.
+    identityKinds: {
+      workId: kinds.work?.id ?? null,
+      versionId: kinds.version?.id ?? null,
+      contentSha256: kinds.content?.sha256 ?? null,
+      artifactId: kinds.artifact?.id ?? null,
+      workBasis: kinds.work?.basis ?? null,
+      workStrength: kinds.work?.strength ?? null,
+      versionType: kinds.version?.type ?? null,
+      versionIdentifiedBy: kinds.version?.identifiedBy ?? null,
+      knowledgeStatus: kinds.knowledgeStatus,
+    },
+    identityKey: recordIdentityKey(result.metadata.identity),
+    identity: result.metadata.identity,
+    request: { ...request },
+    metadata: { status: result.metadata.status, checks: result.metadata.checks, warnings: result.metadata.warnings, filledFrom: result.metadata.filledFrom ?? {} },
+    candidate: summarizeCandidate(candidate),
+    variantsSeen: result.variantsSeen,
+    channels: result.channels.map((entry) => ({ channel: entry.channel, ok: entry.ok, count: entry.count ?? 0, elapsedMs: entry.elapsedMs })),
+    download: {
+      url: result.download.url,
+      finalUrl: result.download.finalUrl,
+      contentType: result.download.contentType,
+      bytes: result.download.bytes,
+      sha256: result.download.sha256,
+      fetchedAt: result.download.fetchedAt,
+      versionType: result.download.versionType,
+      tier: result.download.tier ?? result.fulltext?.tier ?? null,
+      source: result.download.source ?? 'network',
+      retried: result.download.log.some((entry) => entry.retried),
+    },
+    verification: {
+      status: fileVerification.status,
+      format: fileVerification.format,
+      evidence: fileVerification.evidence,
+      checks: fileVerification.checks,
+      inspection: fileVerification.inspection,
+      identityLocator: fileVerification.identityLocator,
+      contentSafety: fileVerification.contentSafety,
+    },
+    fulltextChain: result.fulltext?.chain ?? null,
+    steps: result.steps,
+    status: 'INGESTED',
+  }
+  const committed = await commitRecord(store, { meta, payloadBuffer: buffer, payloadExtension: fileVerification.format })
+  result.record = {
+    recordId,
+    sha256: committed.payload.sha256,
+    bytes: committed.payload.bytes,
+    payloadPath: committed.payload.path,
+    metaPath: store.meta(recordId),
+    reused: false,
+  }
+  step(result.steps, 'ingest', ingestStart, { status: 'INGESTED', detail: `record ${recordId} with payload.${committed.payload.extension} (${committed.payload.bytes} bytes)` })
+  transition('INGESTED')
+  return finish(result, startedAt, store, runId)
 }
 
 function recordIdentityKey(identity) {
@@ -573,7 +736,14 @@ function summarizeCandidate(candidate) {
     oaStatus: candidate.oaStatus,
     versionType: candidate.versionType,
     channels: candidate.channels ?? [],
+    // Two numbers, never merged: what the query asked for vs what can be fetched.
     score: candidate.score ?? rankScore(candidate),
+    relevance: candidate.relevance ?? null,
+    relevanceRank: candidate.relevanceRank ?? null,
+    relevanceDimensions: candidate.relevanceDimensions ?? null,
+    availability: candidate.availability ?? null,
+    comparability: candidate.comparability ?? null,
+    pickedBy: candidate.__pickedBy ?? null,
   }
 }
 

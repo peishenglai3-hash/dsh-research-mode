@@ -15,6 +15,7 @@
 // attempt count, and the caller records it. A run that loses one channel still finishes;
 // a run that loses every channel reports FAILED with all the reasons attached.
 import { findDoi, normalizeArxivId, normalizeDoi, normalizeTitle, normalizeYear, parseCitationMeta, titleSimilarity } from './text.js'
+import { parseQuery, scoreCandidate } from './relevance.js'
 
 export const CHANNELS = ['openalex', 'crossref', 'doi', 'arxiv', 'socarxiv', 'landing']
 
@@ -509,11 +510,20 @@ export function mergeDiscovery(results) {
 }
 
 /**
- * Rank for "which of these is the paper the caller meant".
+ * LEGACY acquisition-priority score. NOT a relevance score, and no longer used to order
+ * results or to choose what to ingest.
  *
- * A downloadable open full text is worth more than a citation count: the whole pipeline
- * ends in a file, and a well-cited paper we cannot legally fetch is a dead end for this
- * tool. Citation count is a mild tie-breaker, not the primary signal.
+ * Kept because the W05 CLI prints it and the W05 regression manifest was recorded against
+ * it; its arithmetic is therefore frozen. Read what it rewards: +30 DOI, +25 declared PDF,
+ * +20 OA flag, +15 arXiv, +15 OSF, and a citation-count bonus. That is a list of reasons a
+ * *download* will succeed. On 2026-11-28 a real query ("中国城乡数字鸿沟 教育") showed the
+ * consequence — the three open-access hits scored 90/93.11/95.79 while four on-topic
+ * closed-access articles scored exactly 15 each, because 15 is what title+authors+year is
+ * worth when nothing is downloadable. The ordering was availability, labelled as relevance.
+ *
+ * Use `availabilityScore` when the value you want is "how reachable is this", and
+ * `lib/relevance.js` when the value you want is "is this about what was asked". They are
+ * different questions and must not share a number.
  */
 export function rankScore(candidate) {
   let score = 0
@@ -529,7 +539,47 @@ export function rankScore(candidate) {
   return Math.round(score * 100) / 100
 }
 
-export function pickBest(candidates) {
+/**
+ * How reachable is this candidate? Same arithmetic as `rankScore`, named for what it is.
+ *
+ * Sort by this only when the caller has explicitly asked for "what can I actually get", and
+ * never present the result as a relevance ordering.
+ */
+export function availabilityScore(candidate) {
+  return rankScore(candidate)
+}
+
+/**
+ * Pick the single candidate a run should follow through.
+ *
+ * With a topical query, ordering is `scoreCandidate` relevance — the same number the search
+ * output shows — so what gets ingested is what the ranking said was on topic. A candidate
+ * whose relevance cannot be measured (no shared script, no bridge hit) is only chosen when
+ * nothing is measurable at all, and the result then says `pickedBy: 'unmeasured_fallback'`
+ * instead of pretending it won on relevance.
+ *
+ * Without a query (exact DOI / arXiv / OSF / URL lookups) there is nothing to be relevant
+ * to, so the legacy availability order still decides — that path is "fetch exactly this",
+ * and reachability is the only sensible tie-break.
+ */
+export function pickBest(candidates, options = {}) {
   if (!Array.isArray(candidates) || candidates.length === 0) return null
-  return [...candidates].sort((left, right) => rankScore(right) - rankScore(left))[0]
+  const query = typeof options.query === 'string' ? options.query.trim() : ''
+  if (query === '') return [...candidates].sort((left, right) => rankScore(right) - rankScore(left))[0]
+  const model = options.model ?? parseQuery(query)
+  const measured = candidates
+    .map((candidate) => ({ candidate, scoring: scoreCandidate(candidate, model) }))
+    .filter((entry) => entry.scoring.relevance !== null)
+    .sort((left, right) => right.scoring.relevance - left.scoring.relevance)
+  if (measured.length > 0) {
+    const winner = measured[0].candidate
+    // Attached, not side-channel: the caller records *why* this work was chosen.
+    winner.__pickedBy = 'relevance'
+    winner.__relevance = measured[0].scoring.relevance
+    return winner
+  }
+  const fallback = [...candidates].sort((left, right) => rankScore(right) - rankScore(left))[0]
+  fallback.__pickedBy = 'unmeasured_fallback'
+  fallback.__relevance = null
+  return fallback
 }
