@@ -1,6 +1,6 @@
 {
   "name": "@peisheng_lai/dsh-research-literature",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Real academic-literature loop for DeepSeek Harness Research Mode: multi-source discovery (OpenAlex, arXiv, Crossref, doi.org, SocArXiv, landing pages), identity verification, compliant open-access retrieval, structural file validation, and a deduplicating ingest store. Host tools plus a standalone CLI; no runtime dependencies.",
   "exports": {

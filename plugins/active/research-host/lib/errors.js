@@ -59,3 +59,26 @@ export function isMissing(error) {
 export function isGuardRefusal(error) {
   return error?.code === 'FS_STALE_VERSION' || error?.code === 'FS_NOT_OBSERVED'
 }
+
+/**
+ * True for the Windows replace race that the host reports as an IO error instead of a stale
+ * version. On this platform `ReplaceFileW` can fail with `EIO (Win32 1175)` when another process
+ * replaced the target between the read and the publish; the winner's bytes are on disk and no
+ * update is lost, so a bounded re-read-and-retry is the correct response.
+ *
+ * Kept narrow on purpose: a plain `FS_IO_ERROR` (disk full, permission, unknown intent) must stay
+ * a terminal error, because retrying it would hide a real failure.
+ */
+export function isReplaceContention(error) {
+  if (error?.code !== 'FS_IO_ERROR') return false
+  const text = `${error?.message ?? ''} ${error?.cause?.message ?? ''}`
+  return /Win32\s*1175|ReplaceFileW|\bEIO\b/i.test(text)
+}
+
+/**
+ * True for a failed **guarded** write that a re-read-and-retry can resolve. Only call this where an
+ * expected intent was actually supplied; an unguarded write has no conflict to retry.
+ */
+export function isRetryableWriteConflict(error) {
+  return isGuardRefusal(error) || isReplaceContention(error)
+}

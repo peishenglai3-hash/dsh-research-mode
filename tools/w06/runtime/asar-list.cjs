@@ -1,4 +1,4 @@
-﻿const fs = require('node:fs');
+const fs = require('node:fs');
 const path = 'C:\\Users\\35636\\AppData\\Local\\Programs\\DeepSeek Harness\\resources\\app.asar';
 const fd = fs.openSync(path, 'r');
 const b = Buffer.alloc(16);

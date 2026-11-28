@@ -1,4 +1,4 @@
-﻿/**
+/**
  * W06 D1-03 probe: exercise the REAL host `ctx.fs` compare-and-swap contract.
  *
  * W05 verified the CAS contract against a fixture that imitated `@deepseek-ai/dsh-fs`.

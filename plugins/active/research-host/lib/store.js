@@ -15,7 +15,7 @@ import { gzipSync, gunzipSync } from 'node:zlib'
 import { createNodeIO } from './io.js'
 import {
   CAS_CONFLICT, TORN_ARTIFACT, ScienceError, casConflict, integrityFailure,
-  isGuardRefusal, isMissing, tornArtifact,
+  isMissing, isRetryableWriteConflict, tornArtifact,
 } from './errors.js'
 import { assertInside, researchRoot, resolveProjectDir } from './paths.js'
 
@@ -140,7 +140,7 @@ export async function createProject(workspace, { name, template = 'literature-re
     try {
       await writeJson(join(dir, 'project.json'), project, io, { kind: 'createIfAbsent' })
     } catch (error) {
-      if (isGuardRefusal(error)) continue
+      if (isRetryableWriteConflict(error)) continue
       throw error
     }
     await io.mkdir(join(dir, 'artifacts'))
@@ -303,7 +303,7 @@ export async function recordArtifact(workspace, projectId, input = {}, io = node
   try {
     await writeJson(sidecarPath, artifact, io, { kind: 'createIfAbsent' })
   } catch (error) {
-    if (!isGuardRefusal(error)) throw error
+    if (!isRetryableWriteConflict(error)) throw error
     // A concurrent recorder of the same bytes got there first. That is a merge, not a conflict:
     // the content address is the identity, so the two records describe the same bytes.
     const winner = await readJson(sidecarPath, null, io)
@@ -706,7 +706,7 @@ export async function recordReview(workspace, projectId, artifactId, input = {},
       await writeJson(path, review, io, intent)
       return { review, path: relative(workspace, path), applied: true }
     } catch (error) {
-      if (!isGuardRefusal(error)) throw error
+      if (!isRetryableWriteConflict(error)) throw error
       // Someone else wrote first. Re-read on the next attempt; the version guard above is what
       // makes "re-read and retry" safe, and the signature check is what makes it non-duplicating.
       await sleep(8 + Math.floor(Math.random() * 24))

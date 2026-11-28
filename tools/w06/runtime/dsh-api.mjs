@@ -1,4 +1,4 @@
-﻿// Minimal authenticated client for a running DSH web host (host 0.2.3-alpha.2).
+// Minimal authenticated client for a running DSH web host (host 0.2.3-alpha.2).
 // It uses only the public HTTP surfaces:
 //   GET  /connect?token=...&interactions=none  -> signed API cookie (302)
 //   POST /api/<endpoint>  body {type:'client-request', rpcId, method, payload}
