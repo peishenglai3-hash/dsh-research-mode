@@ -11,6 +11,7 @@ import { arxivById, crossrefByDoi, mergeDiscovery, osfByPreprintId, pickBest, ra
 import { buildFulltextTargets, planFulltext, probeDoiLanding } from './fulltext.js'
 import { verifyFile, verifyMetadata } from './verify.js'
 import { appendEvent, commitRecord, findDuplicate, openStore, recordIdFor } from './store.js'
+import { identityBundle } from './identity.js'
 import { errorBrief, normalizeArxivId, normalizeDoi, normalizeTitle } from './text.js'
 import { parseQuery, rankForQuery } from './relevance.js'
 
@@ -545,9 +546,23 @@ export async function runOne(request, options = {}) {
     }
     const ingestStart = now()
     const recordId = recordIdFor(result.metadata.identity)
+    const kinds = identityBundle({ candidate: result.metadata.identity, buffer, download: result.download })
     const meta = {
       recordId,
       runId,
+      // Four identifiers, four questions — stored separately so nothing downstream has to
+      // guess which one a field means. See lib/identity.js.
+      identityKinds: {
+        workId: kinds.work?.id ?? null,
+        versionId: kinds.version?.id ?? null,
+        contentSha256: kinds.content?.sha256 ?? null,
+        artifactId: kinds.artifact?.id ?? null,
+        workBasis: kinds.work?.basis ?? null,
+        workStrength: kinds.work?.strength ?? null,
+        versionType: kinds.version?.type ?? null,
+        versionIdentifiedBy: kinds.version?.identifiedBy ?? null,
+        knowledgeStatus: kinds.knowledgeStatus,
+      },
       identityKey: recordIdentityKey(result.metadata.identity),
       identity: result.metadata.identity,
       request: { ...request },
