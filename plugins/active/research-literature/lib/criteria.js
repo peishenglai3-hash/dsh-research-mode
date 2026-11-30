@@ -242,10 +242,26 @@ export function applyPolicy(entries, policy = emptyPolicy()) {
       })
       continue
     }
+    // A named item outranks every filter. If a reader says "keep this one", no preference of
+    // theirs may remove it — otherwise the instruction that was understood has no effect and
+    // the reader cannot tell why.
+    if (protectedByName) { kept.push(row); continue }
+    // An availability preference is a *removal* the reader asked for, so it is listed like
+    // every other removal, not applied silently. `prefer_open` is only an ordering.
+    const availability = row.entry?.availability?.label ?? 'UNKNOWN'
+    const hasOpenFile = availability === 'OPEN_FULLTEXT_DECLARED' || availability === 'OA_FLAGGED_NO_DECLARED_FILE'
+    if (effective.availabilityPreference === 'open_only' && !hasOpenFile) {
+      setAside.push({
+        ...row,
+        reason: `set aside: availability is ${availability} and you asked to see only material with a reachable full text`,
+        restorableBy: 'say "全文不限" (any access) or name the item to keep it',
+      })
+      continue
+    }
     const allowed = effective.sourceTypes
     if (Array.isArray(allowed) && allowed.length) {
       const type = String(row.entry?.candidate?.type ?? 'unknown').toLowerCase()
-      if (!allowed.includes(type) && !protectedByName) {
+      if (!allowed.includes(type)) {
         setAside.push({ ...row, reason: `set aside: source type "${type}" is not in the requested set [${allowed.join(', ')}]`, restorableBy: 'widen the source types, or name the item to keep it' })
         continue
       }

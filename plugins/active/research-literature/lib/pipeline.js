@@ -689,6 +689,10 @@ async function verifyAndIngest({ result, buffer, request, candidate, store, opti
     request: { ...request },
     metadata: { status: result.metadata.status, checks: result.metadata.checks, warnings: result.metadata.warnings, filledFrom: result.metadata.filledFrom ?? {} },
     candidate: summarizeCandidate(candidate),
+    // Restated at the top level, because this is the field the pack-mode decision reads and a
+    // decision must not depend on a reader knowing where to dig in the record.
+    license: candidate?.license ?? null,
+    licenseSource: candidate?.license ? 'discovery metadata (Crossref licence URL / OpenAlex best location)' : null,
     variantsSeen: result.variantsSeen,
     channels: result.channels.map((entry) => ({ channel: entry.channel, ok: entry.ok, count: entry.count ?? 0, elapsedMs: entry.elapsedMs })),
     download: {
@@ -753,6 +757,16 @@ function summarizeCandidate(candidate) {
     isOa: candidate.isOa,
     oaStatus: candidate.oaStatus,
     versionType: candidate.versionType,
+    // The licence is a property of the work, and it is the only thing that can authorise a
+    // portable pack. It was discovered by every channel and then dropped here, so every stored
+    // record claimed "rights unknown" and portable mode could never be reached. Found on
+    // 2026-11-30 while running both pack modes for the audit.
+    license: candidate.license ?? null,
+    type: candidate.type ?? null,
+    isbn: candidate.isbn ?? null,
+    edition: candidate.edition ?? null,
+    translator: candidate.translator ?? null,
+    language: candidate.language ?? null,
     channels: candidate.channels ?? [],
     // Two numbers, never merged: what the query asked for vs what can be fetched.
     score: candidate.score ?? rankScore(candidate),

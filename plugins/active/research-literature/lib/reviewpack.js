@@ -23,7 +23,7 @@
 // byte, and the pack manifest is written *beside* it (`<export>.review-pack.json`) plus a
 // `review-pack/` directory. Nothing here re-writes, re-packs or re-signs a `.science` file.
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { assertInside, safeFilename } from './safety.js'
 
@@ -86,7 +86,20 @@ export function rightsFromLicense(license) {
  * made a decision. Both are required for a portable pack; neither alone is enough.
  */
 export function decidePackMode({ record = {}, explicitRedistributionConsent = false, authorSupplied = false } = {}) {
-  const license = record?.license ?? record?.download?.license ?? null
+  // Where a licence may live in a record, in order of authority. Until W07 only the first two
+  // were read, and the pipeline dropped the licence before writing the record, so every stored
+  // record looked licence-free and portable mode was unreachable in practice — a mode that
+  // exists, is tested, and can never run. The order is recorded, not just the value, so a
+  // reader can see which field authorised redistribution.
+  const candidates = [
+    ['record.license', record?.license],
+    ['record.download.license', record?.download?.license],
+    ['record.identity.license', record?.identity?.license],
+    ['record.metadata.license', record?.metadata?.license],
+    ['record.candidate.license', record?.candidate?.license],
+  ]
+  const found = candidates.find(([, value]) => typeof value === 'string' && value.trim() !== '') ?? null
+  const license = found ? found[1] : null
   const classified = rightsFromLicense(license)
   const blockers = []
   if (classified.rights === RIGHTS.UNKNOWN) blockers.push(`rights unknown: ${classified.reason}`)
@@ -99,6 +112,7 @@ export function decidePackMode({ record = {}, explicitRedistributionConsent = fa
     mode,
     rights: classified.rights,
     license: classified.license,
+    licenseField: found ? found[0] : null,
     reasons: blockers.length ? blockers : [`${classified.reason}; redistribution explicitly authorised`],
     // The distinction stated in the returned object so no caller can lose it.
     note: mode === 'reference_only'
@@ -220,8 +234,8 @@ export async function writePack({ root, manifest, records = [], payloads = new M
   if (!containment.ok) throw new Error(`review pack path escapes the store root: ${JSON.stringify(containment.violations)}`)
   await mkdir(base, { recursive: true })
   const written = []
+  const payloadDir = join(base, 'payloads')
   if (manifest.mode === 'portable') {
-    const payloadDir = join(base, 'payloads')
     await mkdir(payloadDir, { recursive: true })
     for (const record of records) {
       const buffer = payloads.get(record.recordId)
@@ -231,11 +245,39 @@ export async function writePack({ root, manifest, records = [], payloads = new M
       await writeFile(path, buffer)
       written.push({ path, sha256: sha256Of(buffer), bytes: buffer.length })
     }
+  } else {
+    // A reference-only manifest promises "no payload bytes". If a previous portable write left
+    // files in this directory, that promise is false on disk even though the manifest is
+    // correct — found on 2026-11-30 by writing a portable pack and then a reference-only pack
+    // for a different record into the same store root: the second pack's directory still held
+    // 873,729 bytes of the first one's PDF. The manifest is the authority, so the bytes go.
+    const removed = await removePayloadDir(payloadDir)
+    if (removed.removed) written.push({ path: payloadDir, removed: removed.files.length, note: 'stale payloads from an earlier portable write were removed so the reference-only promise holds on disk' })
   }
   const manifestPath = join(base, 'manifest.json')
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
   written.push({ path: manifestPath, sha256: sha256Of(await readFile(manifestPath)) })
   return { base, manifestPath, written, mode: manifest.mode }
+}
+
+/** Remove a pack's payload directory, reporting what was there. Best effort, never silent. */
+async function removePayloadDir(payloadDir) {
+  let names = []
+  try {
+    names = await readdir(payloadDir)
+  } catch {
+    return { removed: false, files: [] }
+  }
+  const files = []
+  for (const name of names) {
+    try {
+      const target = join(payloadDir, name)
+      const info = await stat(target)
+      if (info.isFile()) { await rm(target, { force: true }); files.push({ name, bytes: info.size }) }
+    } catch { /* a file that will not delete is reported by the manifest check, not hidden */ }
+  }
+  try { await rm(payloadDir, { recursive: true, force: true }) } catch { /* same */ }
+  return { removed: names.length > 0, files }
 }
 
 /**

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // research-literature CLI, V2.1 (W07).
 //
-// Same core modules the Host plugin registers 鈥?no mounting, no profile install, no build.
+// Same core modules the Host plugin registers — no mounting, no profile install, no build.
 //
 // The W06 CLI answered one question well: "rank these candidates by fit". This one adds the
 // four things W07 was told to fix, and each of them is a separate command so a report can show
@@ -18,7 +18,6 @@
 // Exit codes: 0 the requested thing happened; 1 it did not (RESTRICTED/FAILED are honest
 // results, not exceptions); 2 usage error.
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { mkdir, readFile, writeFile, readdir, stat } from 'node:fs/promises'
 import { discover, defaultDeps, runOne } from '../../../plugins/active/research-literature/lib/pipeline.js'
 import { openStore, readRecord, storeStatus } from '../../../plugins/active/research-literature/lib/store.js'
@@ -30,9 +29,7 @@ import { probeExtractors } from '../../../plugins/active/research-literature/lib
 import { attachSidecar, buildPackManifest, decidePackMode, describeScienceExport, writePack } from '../../../plugins/active/research-literature/lib/reviewpack.js'
 import * as identity from '../../../plugins/active/research-literature/lib/identity.js'
 
-const here = dirname(fileURLToPath(import.meta.url))
-
-const USAGE = `research-literature V2.1 鈥?known-item vs subject search, explainable and adjustable routing
+const USAGE = `research-literature V2.1 — known-item vs subject search, explainable and adjustable routing
 
 Usage: node tools/w07/literature/cli.mjs <command> [options]
 
@@ -41,8 +38,8 @@ Discovery
                           was a whole title (known item) or a subject, applies the criteria
                           policy, and never downloads.
   rank --from <json>      Re-rank a saved candidate pool offline. Same pool, only the model.
-  criteria --from <json>  Apply one sentence of reader feedback to a saved search, and print
-                          the position-by-position diff it caused.  "<sentence>" is required.
+  criteria --from <json>  Apply one sentence of reader feedback to a saved search and print the
+                          position-by-position diff it caused. The sentence is required.
 
 Evaluation
   retained --manifest <json> --out <json>
@@ -56,7 +53,7 @@ Documents
 
 Review packs
   pack --root <dir> --record <id> [--portable --consent "<why>"] [--science <path>]
-  packcheck --pack <dir>  Independent usability check of a written pack, in a scratch dir.
+  packcheck --pack <dir>  Independent usability check of a written pack.
 
 Options
   --root <dir>        Store root (default <cwd>/.research/literature)
@@ -73,7 +70,7 @@ Options
 
 class UsageError extends Error {}
 
-const TAKES_VALUE = new Set(['--root', '--limit', '--top', '--out', '--from', '--query', '--criteria', '--criteria-file', '--sort', '--mailto', '--manifest', '--record', '--file', '--science', '--consent', '--pack', '--doi'])
+const TAKES_VALUE = new Set(['--root', '--limit', '--top', '--out', '--from', '--query', '--criteria', '--criteria-file', '--sort', '--mailto', '--manifest', '--record', '--file', '--science', '--consent', '--pack', '--doi', '--arxiv', '--osf', '--url', '--pdf-url', '--local-file', '--title'])
 
 function parseArgs(argv) {
   const options = { json: false, quiet: false, portable: false, positional: [] }
@@ -94,6 +91,16 @@ function parseArgs(argv) {
     options.positional.push(token)
   }
   return options
+}
+
+function lookupFrom(options) {
+  if (options['pdf-url']) return { pdfUrl: options['pdf-url'] }
+  if (options['local-file']) return { localFile: resolve(options['local-file']), title: options.title ?? null, doi: options.doi ?? null }
+  if (options.doi) return { doi: options.doi }
+  if (options.arxiv) return { arxivId: options.arxiv }
+  if (options.osf) return { osfId: options.osf }
+  if (options.url) return { url: options.url }
+  throw new UsageError('one of --doi, --arxiv, --osf, --url, --pdf-url or --local-file is required')
 }
 
 function storeRoot(options) {
@@ -168,7 +175,7 @@ function humanRanking(payload, top) {
   const lines = []
   const intent = payload.intent ?? {}
   lines.push(`query: ${payload.originalQuery}`)
-  lines.push(`intent: ${intent.kind}${intent.kind === 'whole_title' ? ` 鈥?a known item ("${String(intent.title ?? '').slice(0, 60)}")` : ' 鈥?a subject search'}`)
+  lines.push(`intent: ${intent.kind}${intent.kind === 'whole_title' ? ` — a known item ("${String(intent.title ?? '').slice(0, 60)}")` : ' — a subject search'}`)
   if (payload.titleChannels) lines.push(`title channels: ${payload.titleChannels}`)
   for (const channel of payload.channels ?? []) {
     lines.push(`  ${String(channel.channel).padEnd(15)} ok=${channel.ok} count=${channel.count ?? 0} ${channel.elapsedMs}ms${channel.error ? ` error=${channel.error.kind}` : ''}`)
@@ -177,33 +184,33 @@ function humanRanking(payload, top) {
   if (ki && ki.applicable) {
     lines.push('')
     lines.push(`KNOWN-ITEM RESULT: ${ki.verdict}${ki.closest ? ` (closest ${ki.closest.similarity}: ${String(ki.closest.title ?? '').slice(0, 70)})` : ''}`)
-    if (!ki.resolved) lines.push(`  鈫?${ki.instruction}`)
+    if (!ki.resolved) lines.push(`  → ${ki.instruction}`)
   }
   lines.push('')
   lines.push(`ranked ${payload.counts.ranked} of ${payload.counts.considered}; set aside ${payload.counts.setAside}; relevance-measurable ${payload.ranking.measurable}, not comparable ${payload.ranking.notMeasurable}`)
-  lines.push(`policy: ${(payload.policySummary ?? []).join(' 路 ')}`)
+  lines.push(`policy: ${(payload.policySummary ?? []).join(' · ')}`)
   lines.push('')
   for (const entry of (payload.ranked ?? []).slice(0, top)) {
     const dims = Object.entries(entry.dimensions ?? {})
       .filter(([, value]) => value && value.score !== null && value.score !== undefined)
       .map(([name, value]) => `${name} ${Number(value.score).toFixed(2)}`)
-      .join(' 路 ')
+      .join(' · ')
     lines.push(`${String(entry.position).padStart(2)}. rel=${entry.relevance === null ? 'n/a ' : entry.relevance.toFixed(3)}  [${dims}]`)
     lines.push(`    ${String(entry.candidate?.title ?? '').slice(0, 96)}`)
-    lines.push(`    ${entry.candidate?.year ?? '----'} 路 ${String(entry.candidate?.venue ?? 'unknown venue').slice(0, 44)} 路 ${entry.candidate?.doi ?? entry.candidate?.arxivId ?? 'no id'}`)
-    lines.push(`    access: ${entry.availabilityLabel}${entry.availability?.pdfDeclared ? '' : ' (no declared open file)'} 路 doubt: ${entry.uncertainty?.level ?? 'n/a'}`)
+    lines.push(`    ${entry.candidate?.year ?? '----'} · ${String(entry.candidate?.venue ?? 'unknown venue').slice(0, 44)} · ${entry.candidate?.doi ?? entry.candidate?.arxivId ?? 'no id'}`)
+    lines.push(`    access: ${entry.availabilityLabel}${entry.availability?.pdfDeclared ? '' : ' (no declared open file)'} · doubt: ${entry.uncertainty?.level ?? 'n/a'}`)
     if (entry.uncertainty?.causes?.length) for (const cause of entry.uncertainty.causes.slice(0, 2)) lines.push(`      ? ${cause.slice(0, 120)}`)
   }
   if (payload.setAside?.length) {
     lines.push('')
     lines.push(`set aside, not deleted (${payload.setAside.length}):`)
     for (const row of payload.setAside.slice(0, 5)) {
-      lines.push(`   路 ${String(row.entry?.candidate?.title ?? '').slice(0, 80)}`)
+      lines.push(`   · ${String(row.entry?.candidate?.title ?? '').slice(0, 80)}`)
       lines.push(`     ${row.reason}`)
       lines.push(`     restore: ${row.restorableBy}`)
     }
   }
-  if (payload.error) lines.push(`\nerror: ${payload.error.reason} 鈥?${payload.error.detail}`)
+  if (payload.error) lines.push(`\nerror: ${payload.error.reason} — ${payload.error.detail}`)
   return lines.join('\n')
 }
 
@@ -214,6 +221,16 @@ async function runSearch(query, { options, policy, policyTrail = [], limit = 8 }
   const intent = discovery.intent ?? detectQueryIntent(query)
   const ranking = discovery.ranking ?? rankForQuery(discovery.candidates, model, { policy, intent })
   const applied = applyPolicy(ranking.ranked, policy ?? emptyPolicy())
+  // Candidates whose relevance could not be measured are still candidates. Counting only the
+  // ranked ones made `considered` smaller than the pool, which the S3 check in the retained
+  // judge caught on its first run: items were being kept correctly but *accounted* for as if
+  // they had vanished. They are listed here, with the reason they are not ranked.
+  const notComparable = (ranking.notComparable ?? []).map((entry) => ({
+    title: entry.candidate?.title ?? null,
+    doi: entry.candidate?.doi ?? null,
+    reason: entry.comparabilityReason ?? 'relevance not measurable',
+    availabilityLabel: entry.availability?.label ?? null,
+  }))
   return {
     command: 'search',
     originalQuery: query,
@@ -232,13 +249,18 @@ async function runSearch(query, { options, policy, policyTrail = [], limit = 8 }
       ignored: ranking.rankingIgnored,
       weights: ranking.weights,
     },
-    counts: applied.counts,
+    counts: {
+      ...applied.counts,
+      considered: applied.counts.ranked + applied.counts.setAside + notComparable.length,
+      notComparable: notComparable.length,
+    },
     ranked: applied.ranked.map((entry, index) => shapeEntry(entry, index + 1)),
     setAside: applied.setAside.map((row) => ({ reason: row.reason, restorableBy: row.restorableBy, entry: shapeEntry(row.entry, row.rank) })),
+    notComparable,
     components: ranking.components,
     uncertain: ranking.ranked.filter((entry) => entry.uncertainty?.level === 'high').length,
     totalCandidates: discovery.candidates.length,
-    note: 'Metadata only. Nothing was downloaded and no store record was written. Availability is reported, never scored; uncertainty is reported, never scored.',
+    note: 'Metadata only. Nothing was downloaded and no store record was written. Availability is reported, never scored; uncertainty is reported, never scored; an unmeasurable candidate is listed as unranked, never dropped.',
     candidates: discovery.candidates,
   }
 }
@@ -298,7 +320,7 @@ async function commandRank(options) {
 async function commandCriteria(options) {
   if (!options.from) throw new UsageError('criteria requires --from <search-result json>')
   const sentence = options.criteria ?? options.positional.join(' ').trim()
-  if (!sentence) throw new UsageError('criteria requires a sentence, e.g. criteria --from s.json "鍙寮€鏀惧叏鏂?')
+  if (!sentence) throw new UsageError('criteria requires a sentence, e.g. criteria --from s.json "只要开放全文"')
   const saved = await readJson(options.from)
   const query = options.query ?? saved.originalQuery
   if (!query) throw new UsageError('the saved file has no originalQuery; pass --query')
@@ -310,25 +332,23 @@ async function commandCriteria(options) {
   const model = parseQuery(query)
   const intent = detectQueryIntent(query)
 
-  const beforeRanking = rankForQuery(candidates, model, { policy: beforePolicy, intent, sort: (beforePolicy?.sortMode) ?? 'relevance' })
+  const beforeRanking = rankForQuery(candidates, model, { policy: beforePolicy, intent, sort: beforePolicy?.sortMode ?? 'relevance' })
   const beforeApplied = applyPolicy(beforeRanking.ranked, beforePolicy ?? emptyPolicy())
   const afterRanking = rankForQuery(candidates, model, { policy: parsed.policy, intent, sort: parsed.policy.sortMode })
   const afterApplied = applyPolicy(afterRanking.ranked, parsed.policy)
 
   const beforePositions = new Map(beforeApplied.ranked.map((entry, index) => [entry.candidate?.title ?? index, index + 1]))
-  const afterView = afterApplied.ranked.map((entry, index) => ({
-    position: index + 1,
-    before: beforePositions.get(entry.candidate?.title ?? -1) ?? null,
-    title: entry.candidate?.title ?? null,
-    relevance: entry.relevance,
-    availabilityLabel: entry.availability?.label ?? null,
-    moved: (() => {
-      const prior = beforePositions.get(entry.candidate?.title ?? -1)
-      if (prior === undefined) return 'restored'
-      if (prior === index + 1) return 'unchanged'
-      return prior > index + 1 ? 'up' : 'down'
-    })(),
-  }))
+  const afterView = afterApplied.ranked.map((entry, index) => {
+    const prior = beforePositions.get(entry.candidate?.title ?? -1)
+    return {
+      position: index + 1,
+      before: prior ?? null,
+      title: entry.candidate?.title ?? null,
+      relevance: entry.relevance,
+      availabilityLabel: entry.availability?.label ?? null,
+      moved: prior === undefined ? 'restored' : prior === index + 1 ? 'unchanged' : prior > index + 1 ? 'up' : 'down',
+    }
+  })
   const payload = {
     command: 'criteria',
     sentence,
@@ -341,7 +361,6 @@ async function commandCriteria(options) {
     after: { counts: afterApplied.counts, ranked: afterView },
     changed: parsed.changes.length > 0 || afterView.some((row) => row.moved !== 'unchanged'),
     diff: afterView.filter((row) => row.moved !== 'unchanged'),
-    persistedPolicyFile: null,
   }
   if (options.out) payload.out = await writeJson(options.out, payload)
   if (!options.json) {
@@ -349,22 +368,55 @@ async function commandCriteria(options) {
     lines.push(`sentence: ${sentence}`)
     lines.push(`query:    ${query}  (${candidates.length} candidates, same pool before and after)`)
     lines.push(`applied:  ${parsed.rationale}`)
-    for (const change of parsed.changes) lines.push(`  ${change.field}: ${JSON.stringify(change.from)} 鈫?${JSON.stringify(change.to)}   because "${change.phrase}"`)
-    for (const miss of parsed.unmatched) lines.push(`  NOT ACTED ON: "${miss.phrase}" 鈥?${miss.why}`)
+    for (const change of parsed.changes) lines.push(`  ${change.field}: ${JSON.stringify(change.from)} → ${JSON.stringify(change.to)}   because "${change.phrase}"`)
+    for (const miss of parsed.unmatched) lines.push(`  NOT ACTED ON: "${miss.phrase}" — ${miss.why}`)
     lines.push('')
     lines.push(`before: ${payload.before.counts.ranked} ranked, ${payload.before.counts.setAside} set aside`)
     lines.push(`after:  ${payload.after.counts.ranked} ranked, ${payload.after.counts.setAside} set aside`)
     lines.push('')
     lines.push('positions that changed:')
     for (const row of payload.diff.slice(0, 20)) {
-      lines.push(`  ${row.moved.padEnd(9)} ${String(row.before ?? '-').padStart(2)} 鈫?${String(row.position).padStart(2)}  ${String(row.title ?? '').slice(0, 76)}`)
+      lines.push(`  ${row.moved.padEnd(9)} ${String(row.before ?? '-').padStart(2)} → ${String(row.position).padStart(2)}  ${String(row.title ?? '').slice(0, 76)}`)
     }
-    if (payload.diff.length === 0) lines.push('  (none: the sentence matched a rule but did not move anything in this pool, which is itself a result)')
+    if (payload.diff.length === 0) lines.push('  (no ranked item moved)')
+    if (afterApplied.setAside.length) {
+      lines.push('')
+      lines.push(`set aside after the change (${afterApplied.setAside.length}), each with the sentence that would restore it:`)
+      for (const row of afterApplied.setAside.slice(0, 10)) {
+        lines.push(`  · ${String(row.entry?.candidate?.title ?? '').slice(0, 72)}`)
+        lines.push(`    ${row.reason}`)
+      }
+    }
     process.stdout.write(`${lines.join('\n')}\n`)
   } else {
     emit(payload, options)
   }
   return payload.changed ? 0 : 1
+}
+
+async function commandRunOne(command, options) {
+  const lookup = lookupFrom(options)
+  const result = await runOne(lookup, {
+    storeRoot: command === 'ingest' ? storeRoot(options) : null,
+    skipIngest: command === 'fetch',
+    mailto: options.mailto,
+    limit: Number(options.limit ?? 8),
+  })
+  const payload = { command, ...result }
+  if (options.out) payload.out = await writeJson(options.out, payload)
+  if (options.json) {
+    emit(payload, options)
+  } else {
+    const lines = ['', `status: ${result.status}`, `pickedBy: ${result.pickedBy ?? 'n/a'}`]
+    if (result.candidate) lines.push(`relevance: ${result.candidate.relevance ?? 'not measurable'}  availability: ${result.candidate.availability?.label ?? 'unknown'}`)
+    if (result.identity) lines.push(`title: ${String(result.identity.title ?? '').slice(0, 100)}`, `doi: ${result.identity.doi ?? '(none)'}`, `knowledge: ${result.identity.knowledgeStatus ?? 'unknown'}`)
+    if (result.download?.succeeded) lines.push(`downloaded: ${result.download.bytes} bytes sha256=${result.download.sha256}`)
+    if (result.verification) lines.push(`file: ${result.verification.status} · ${result.verification.format} · locator=${result.verification.identityLocator?.verdict ?? 'n/a'}${result.verification.reviewRequired ? ' · REVIEW REQUIRED' : ''}`, `content safety: injection=${result.verification.contentSafety?.detected ?? false}`)
+    if (result.reason) lines.push(`reason: ${result.reason}${result.detail ? ` — ${result.detail}` : ''}`)
+    lines.push(`elapsed: ${result.elapsedMs}ms`)
+    process.stdout.write(`${lines.join('\n')}\n`)
+  }
+  return result.status === 'INGESTED' || result.status === 'FILE_VERIFIED' ? 0 : 1
 }
 
 async function commandRetained(options) {
@@ -445,7 +497,7 @@ async function commandRetained(options) {
       }
     })(),
     // S7 rides along with the run so one command produces one artifact.
-    identityCases: buildIdentityCases(),
+    identityCases: await buildIdentityCases(),
     results,
   }
   if (options.out) report.out = await writeJson(options.out, report)
@@ -488,7 +540,7 @@ async function commandParse(options) {
   emit(payload, options, [
     `file: ${payload.file} (${buffer.length} bytes)`,
     `engines: ${probe.engines.map((engine) => `${engine.name}=${engine.available ? `yes ${engine.version ?? ''}` : 'no'}`).join(', ')}`,
-    `extraction: ${result.extraction?.delegated ? `${result.extraction.engine} (${result.extraction.degradation})` : 'builtin (' + (result.extraction?.reason ?? 'unavailable') + ')'}`,
+    `extraction: ${result.extraction?.delegated ? `${result.extraction.engine} (${result.extraction.degradation})` : `builtin (${result.extraction?.reason ?? 'unavailable'})`}`,
     `pages: ${result.pageCount ?? 'n/a'} (${result.pageCountBasis})  reliable=${result.reliable}`,
     `text: ${result.text?.kind} ${result.text?.chars ?? 0} chars`,
     `boundaries: ${result.boundaries.join(', ')}`,
@@ -502,10 +554,10 @@ async function commandParse(options) {
  * The identity/version boundary matrix.
  *
  * Every row is a case the contract must answer differently, and the assertions are on the
- * *verdict*, not on prose. A row that stops distinguishing is a regression that a passing
- * test suite of 270 would not notice, because most of those tests check one case at a time.
+ * *verdict*, not on prose. A row that stops distinguishing is a regression that a passing test
+ * suite of 270 would not notice, because most of those tests check one case at a time.
  */
-function buildIdentityCases() {
+async function buildIdentityCases() {
   const cases = []
   const push = (id, description, expected, observed) => {
     const ok = expected === observed
@@ -518,7 +570,7 @@ function buildIdentityCases() {
   const preprintV3 = { title: 'Digital Divide in China', authors: ['Zhang San'], year: 2020, arxivId: '2401.00001v3' }
   const otherWork = { title: 'Digital Divide in China', authors: ['Li Si'], year: 2019 }
   const retracted = { ...article, isRetracted: true }
-  const noDoi = { title: '涓浗鍩庝埂鏁板瓧楦挎矡鐮旂┒', authors: ['鐜嬩簲'], year: 2018, type: 'journal-article' }
+  const noDoi = { title: '中国城乡数字鸿沟研究', authors: ['王五'], year: 2018, type: 'journal-article' }
 
   push('works-differ-across-versions', 'an arXiv v1 and a v3 are the SAME work and DIFFERENT versions', 'same_work/different_version',
     identity.workIdFor(preprintV1).id === identity.workIdFor(preprintV3).id && identity.versionIdFor(preprintV1).id !== identity.versionIdFor(preprintV3).id ? 'same_work/different_version' : 'other')
@@ -529,12 +581,12 @@ function buildIdentityCases() {
   push('no-doi-not-weak-title', 'a DOI-less article with title+year+author is not a bare-title identity', 'title_year_author',
     identity.workIdFor(noDoi).basis)
   push('editions-are-one-work', 'two printings of one book are one work and two versions', 'same_work/different_version', (() => {
-    const a = { title: '1844骞寸粡娴庡鍝插鎵嬬', authors: ['椹厠鎬?], year: 1975, type: 'book', edition: '1' }
-    const b = { title: '1844骞寸粡娴庡鍝插鎵嬬', authors: ['椹厠鎬?], year: 2000, type: 'book', edition: '2' }
+    const a = { title: '1844年经济学哲学手稿', authors: ['马克思'], year: 1975, type: 'book', edition: '1' }
+    const b = { title: '1844年经济学哲学手稿', authors: ['马克思'], year: 2000, type: 'book', edition: '2' }
     return identity.workIdFor(a).id === identity.workIdFor(b).id && identity.versionIdFor(a).id !== identity.versionIdFor(b).id ? 'same_work/different_version' : 'other'
   })())
   push('translations-are-versions', 'two translations of one work are one work and two versions', 'same_work_new_version',
-    identity.classifyRelation({ title: '璧勬湰璁?绗竴鍗?, authors: ['椹厠鎬?], year: 2004, type: 'book', translator: '浜烘皯鍑虹増绀? }, { title: '璧勬湰璁?绗竴鍗?, authors: ['椹厠鎬?], year: 1975, type: 'book', translator: '涓ぎ缂栬瘧灞€' }).kind)
+    identity.classifyRelation({ title: '资本论 第一卷', authors: ['马克思'], year: 2004, type: 'book', translator: '人民出版社' }, { title: '资本论 第一卷', authors: ['马克思'], year: 1975, type: 'book', translator: '中央编译局' }).kind)
   push('isbn-is-an-identifier', 'a book with an ISBN gets an identifier-based work identity', 'isbn',
     identity.workIdFor({ title: 'The Craft of Sociology', authors: ['Bourdieu'], year: 1991, type: 'book', isbn: '978-3-11-013439-0' }).basis)
 
@@ -563,7 +615,7 @@ function buildIdentityCases() {
 }
 
 async function commandIdentityCases(options) {
-  const { cases, passed, total } = buildIdentityCases()
+  const { cases, passed, total } = await buildIdentityCases()
   const payload = { command: 'identity-cases', cases, passed, total }
   if (options.out) payload.out = await writeJson(options.out, payload)
   emit(payload, options, [...cases.map((entry) => `${entry.ok ? 'PASS' : 'FAIL'}  ${entry.id.padEnd(26)} expected=${entry.expected} observed=${entry.observed}`), '', `${passed}/${total} identity/version boundary cases hold`].join('\n'))
@@ -578,7 +630,7 @@ async function commandStatus(options) {
     if (!record) { process.stdout.write(`record ${options.record} not found in ${root}\n`); return 1 }
     const integrity = await identity.verifyPayloadIntegrity(record, { readFile })
     const payload = { record, integrity }
-    emit(payload, options, `${JSON.stringify(record, null, 2)}\npayload integrity: ${integrity.status} 鈥?${integrity.note}\n`)
+    emit(payload, options, `${JSON.stringify(record, null, 2)}\npayload integrity: ${integrity.status} — ${integrity.note}\n`)
     return 0
   }
   const status = await storeStatus(store)
@@ -619,9 +671,10 @@ async function commandPack(options) {
  * Independent usability check of a written pack.
  *
  * "The pack exists" and "another person can use the pack" are different claims. This copies
- * the pack into a fresh directory, removes every absolute path the writer knew about, and asks
- * whether the manifest alone is enough to locate each file and re-check each hash. A pack that
- * only works inside its own store root fails here, which is the point.
+ * nothing and assumes nothing: it opens the pack directory as a stranger would, and asks
+ * whether the manifest alone is enough to locate each file. A manifest path that is absolute,
+ * or that resolves outside the pack, fails here — which is the point, because a pack that only
+ * works on the machine that wrote it is not a review pack.
  */
 async function commandPackcheck(options) {
   if (!options.pack) throw new UsageError('packcheck requires --pack <dir>')
@@ -635,39 +688,77 @@ async function commandPackcheck(options) {
   }
   const entries = await readdir(packDir, { withFileTypes: true })
   const present = entries.filter((entry) => entry.isFile()).map((entry) => entry.name)
+  const dirs = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+
+  // Walk the manifest for anything that names a file. A pack manifest nests files under
+  // entries[].payload, so looking only one level deep found zero files and reported "usable"
+  // on an empty check — the first version of this command did exactly that.
+  const fileRefs = []
+  const walk = (node, trail) => {
+    if (!node || typeof node !== 'object') return
+    if (Array.isArray(node)) { node.forEach((item, index) => walk(item, `${trail}[${index}]`)); return }
+    if (typeof node.path === 'string' && node.path !== '') {
+      fileRefs.push({ at: trail, path: node.path, sha256: node.sha256 ?? null, bytes: node.bytes ?? null })
+    }
+    for (const [key, value] of Object.entries(node)) if (value && typeof value === 'object') walk(value, trail === '' ? key : `${trail}.${key}`)
+  }
+  walk(manifest, '')
+
   const checks = []
-  const files = []
-  for (const collection of Object.values(manifest)) {
-    if (Array.isArray(collection)) for (const item of collection) if (item && typeof item === 'object') files.push(item)
-  }
-  const named = files.filter((item) => typeof item.path === 'string' || typeof item.file === 'string')
-  for (const item of named) {
-    const relative = String(item.path ?? item.file).replace(/\\/g, '/')
+  let hashChecked = 0
+  let hashMatched = 0
+  for (const ref of fileRefs) {
+    const relative = ref.path.replace(/\\/g, '/')
     const absoluteFree = !/^[A-Za-z]:|^\//.test(relative)
+    const resolved = join(packDir, relative)
     let exists = false
-    try { await stat(join(packDir, relative)); exists = true } catch { exists = false }
-    checks.push({ file: relative, absoluteFree, present: exists, hashRecorded: Boolean(item.sha256) })
+    let size = null
+    try { const info = await stat(resolved); exists = info.isFile(); size = info.size } catch { exists = false }
+    let hashOk = null
+    if (exists && ref.sha256) {
+      const { createHash } = await import('node:crypto')
+      const digest = createHash('sha256').update(await readFile(resolved)).digest('hex')
+      hashOk = digest === ref.sha256
+      hashChecked += 1
+      if (hashOk) hashMatched += 1
+    }
+    checks.push({ at: ref.at, file: relative, absoluteFree, present: exists, bytes: size, sha256Recorded: Boolean(ref.sha256), sha256Matches: hashOk })
   }
-  const payloadRecorded = JSON.stringify(manifest).includes('"payload')
+
+  const mode = manifest.mode ?? null
+  const entryPointEntries = (manifest.entries ?? []).filter((entry) => typeof entry?.entryPoint === 'string' && entry.entryPoint !== '')
+  const payloads = fileRefs.filter((ref) => /payload/i.test(ref.at) || /\.pdf$/i.test(ref.path))
+  const referenceOnlyCarriesNoPayload = mode === 'portable' ? true : payloads.length === 0
+  const everyRefResolves = checks.every((check) => check.present && check.absoluteFree)
+  const everyHashMatches = hashChecked === 0 ? null : hashChecked === hashMatched
+  // A reference-only pack has nothing to resolve, and that is correct: its usability rests on
+  // the entry point and the identifiers. A portable pack with no payload reference is broken.
+  const refsOk = mode === 'portable' ? checks.length > 0 && everyRefResolves : everyRefResolves
+
   const result = {
     command: 'packcheck',
     packDir,
-    mode: manifest.mode ?? null,
+    mode,
     filesInDir: present,
-    manifestFiles: named.length,
+    subdirectories: dirs,
+    manifestFileRefs: fileRefs.length,
     checks,
-    pass: checks.length > 0 && checks.every((check) => check.present && check.absoluteFree),
-    payloadMentioned: payloadRecorded,
-    note: 'checked in the pack directory itself: every manifest path must be relative and resolve inside it, or a second reader cannot use the pack',
+    entryPoints: entryPointEntries.length,
+    hashes: { checked: hashChecked, matched: hashMatched },
+    payloadsInManifest: payloads.length,
+    pass: refsOk && everyHashMatches !== false && referenceOnlyCarriesNoPayload && entryPointEntries.length > 0,
+    note: 'checked by opening the pack directory only: every manifest path must be relative and resolve inside it, every recorded hash must match the bytes, a reference-only pack must carry no payload, and every entry needs an entry point a reader can follow',
   }
   if (options.out) result.out = await writeJson(options.out, result)
   emit(result, options, [
-    `pack: ${packDir}  mode=${result.mode}`,
-    `files in directory: ${present.join(', ')}`,
-    `manifest file entries: ${named.length}`,
-    ...checks.map((check) => `  ${check.present && check.absoluteFree ? 'PASS' : 'FAIL'}  ${check.file}  relative=${check.absoluteFree} present=${check.present} hash=${check.hashRecorded}`),
+    `pack: ${packDir}  mode=${mode}`,
+    `files in directory: ${present.join(', ')}${dirs.length ? `  dirs: ${dirs.join(', ')}` : ''}`,
+    `manifest file references: ${fileRefs.length}   entry points: ${entryPointEntries.length}   payload refs: ${payloads.length}`,
+    ...checks.map((check) => `  ${check.present && check.absoluteFree && check.sha256Matches !== false ? 'PASS' : 'FAIL'}  ${check.file}  relative=${check.absoluteFree} present=${check.present} bytes=${check.bytes ?? '-'} sha256=${check.sha256Matches === null ? 'not recorded' : check.sha256Matches}`),
+    `hashes: ${hashMatched}/${hashChecked} match`,
+    `reference-only carries no payload: ${referenceOnlyCarriesNoPayload}`,
     '',
-    result.pass ? 'PASS 鈥?every manifest path is relative and resolves inside the pack' : 'FAIL 鈥?the pack is not usable from its manifest alone',
+    result.pass ? 'PASS — the pack is usable from its manifest: paths relative, bytes present, hashes match, entry points present' : 'FAIL — the pack is not usable from its manifest alone',
   ].join('\n'))
   return result.pass ? 0 : 1
 }
@@ -685,6 +776,8 @@ async function main(argv) {
     case 'rank': return commandRank(options)
     case 'criteria': return commandCriteria(options)
     case 'retained': return commandRetained(options)
+    case 'fetch':
+    case 'ingest': return commandRunOne(command, options)
     case 'parse': return commandParse(options)
     case 'identity-cases': return commandIdentityCases(options)
     case 'status': return commandStatus(options)

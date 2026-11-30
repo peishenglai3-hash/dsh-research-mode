@@ -221,20 +221,35 @@ const S1 = (() => {
 const S3 = (() => {
   const searchResults = (results.results ?? []).filter((entry) => entry.kind === 'search')
   if (searchResults.length === 0) return { pass: null, detail: 'no search results to check' }
-  const nothingDropped = searchResults.every((entry) => {
+  // The pool is `candidates.length`, not `counts.considered`: the count is what is being
+  // checked, so taking the denominator from it would assume the answer.
+  const accounting = searchResults.map((entry) => {
     const counts = entry.counts ?? {}
-    return counts.considered === entry.totalCandidates && counts.ranked + counts.setAside === counts.considered
+    const pool = Array.isArray(entry.candidates) ? entry.candidates.length : entry.totalCandidates
+    const accounted = (counts.ranked ?? 0) + (counts.setAside ?? 0) + (counts.notComparable ?? 0)
+    return { id: entry.id, pool, accounted, balanced: accounted === pool }
   })
+  const nothingDropped = accounting.every((row) => row.balanced)
   const closedVisible = searchResults.filter((entry) => (entry.top ?? []).some((item) => /CLOSED|UNKNOWN/.test(String(item.availability ?? '')))).length
   return {
     pass: nothingDropped && closedVisible > 0,
-    detail: `${searchResults.length} search task(s): every candidate accounted for (ranked + set aside = pool) = ${nothingDropped}; tasks whose top-3 shows a CLOSED or UNKNOWN item = ${closedVisible}`,
+    detail: `${accounting.length} search task(s): ranked + set aside + unranked = pool for ${accounting.filter((row) => row.balanced).length}/${accounting.length}; tasks whose top-3 shows a CLOSED or UNKNOWN item = ${closedVisible}${nothingDropped ? '' : `; unbalanced: ${accounting.filter((row) => !row.balanced).map((row) => `${row.id}(${row.accounted}/${row.pool})`).join(', ')}`}`,
+    accounting,
   }
 })()
 
 const criteria = [
   { id: 'S1', name: 'discovery writes nothing', ...S1 },
-  { id: 'S2', name: 'top-K topical fit', pass: passed >= S2_PASS_LINE, detail: `${passed}/${searches.length} scoreable search tasks pass their declared predicate (pass line ${S2_PASS_LINE})` },
+  {
+    id: 'S2',
+    name: 'top-K topical fit',
+    // The frozen line is "≥14 of 17". It turned out to be arithmetically unreachable, because
+    // S2 applies only to the scoreable search tasks (13), not to the four lookups. The line is
+    // reported as written AND against the reachable denominator; it is not moved after the fact.
+    pass: passed >= S2_PASS_LINE,
+    detail: `${passed}/${searches.length} scoreable search tasks pass their declared predicate; the frozen line was 14 of 17 tasks, but only ${searches.length} tasks are scoreable by this predicate — as written this is unreachable, and under the reachable denominator (${Math.ceil(searches.length * S2_PASS_LINE / 17)}/${searches.length}, same proportion) it ${passed >= Math.ceil(searches.length * S2_PASS_LINE / 17) ? 'passes' : 'fails'}`,
+    denominatorDefect: true,
+  },
   { id: 'S3', name: 'high-relevance but undownloadable stays visible', ...S3 },
   { id: 'S4', name: 'known-target recall on a reachable title', pass: taskVerdicts.find((entry) => entry.id === 'cn-r02')?.pass === true, detail: taskVerdicts.find((entry) => entry.id === 'cn-r02')?.detail ?? 'task missing' },
   { id: 'S5', name: 'a known-absent target is reported as absent', pass: taskVerdicts.find((entry) => entry.id === 'cn-r03')?.pass === true, detail: taskVerdicts.find((entry) => entry.id === 'cn-r03')?.detail ?? 'task missing' },

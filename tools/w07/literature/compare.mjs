@@ -11,19 +11,21 @@
 // The W06 column is read from `ranked[]` in the file, which W06 wrote with its own code before
 // W07 existed. The W07 column is computed here. That is the whole method, stated so a reader
 // can check it rather than trust it.
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { parseQuery, rankForQuery, publicationComponent } from '../../../plugins/active/research-literature/lib/relevance.js'
 import { detectQueryIntent, titleMatchOf } from '../../../plugins/active/research-literature/lib/titlemode.js'
 import { applyPolicy, emptyPolicy } from '../../../plugins/active/research-literature/lib/criteria.js'
 
 function parseArgs(argv) {
-  const options = { json: false, policy: null, before: null }
+  const options = { json: false, policy: null, before: null, query: null, out: null }
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]
     if (token === '--json') { options.json = true; continue }
     if (token === '--before') { options.before = argv[index + 1]; index += 1; continue }
     if (token === '--policy') { options.policy = argv[index + 1]; index += 1; continue }
+    if (token === '--query') { options.query = argv[index + 1]; index += 1; continue }
+    if (token === '--out') { options.out = argv[index + 1]; index += 1; continue }
     if (token.startsWith('--')) throw new Error(`unknown option ${token}`)
   }
   if (!options.before) throw new Error('compare requires --before <search-result json>')
@@ -33,12 +35,17 @@ function parseArgs(argv) {
 const options = parseArgs(process.argv.slice(2))
 const beforeFile = JSON.parse((await readFile(resolve(options.before), 'utf8')).replace(/^\uFEFF/, ''))
 const policy = options.policy ? JSON.parse((await readFile(resolve(options.policy), 'utf8')).replace(/^\uFEFF/, '')) : null
-const query = beforeFile.originalQuery ?? beforeFile.lookup?.query
+const query = options.query ?? beforeFile.originalQuery ?? beforeFile.lookup?.query ?? beforeFile.query ?? null
 const candidates = beforeFile.candidates ?? []
-if (!query) throw new Error('the saved file has no originalQuery')
+if (!query) throw new Error('the saved file has no originalQuery; pass --query')
 if (candidates.length === 0) throw new Error('the saved file has no candidate pool')
 
-const w06Order = (beforeFile.ranked ?? []).map((entry) => ({ rank: entry.rank, title: entry.candidate?.title ?? null, relevance: entry.relevance ?? null, doi: entry.candidate?.doi ?? null }))
+// A W05-era file has no `ranked` array — it has 20 candidates already sorted by its own
+// formula and a `score` field on each. That order IS the "before" column, so it is used when
+// no explicit ranked list was recorded.
+const w06Order = (beforeFile.ranked ?? []).length
+  ? beforeFile.ranked.map((entry) => ({ rank: entry.rank, title: entry.candidate?.title ?? null, relevance: entry.relevance ?? null, doi: entry.candidate?.doi ?? null }))
+  : [...candidates].map((candidate, index) => ({ rank: index + 1, title: candidate.title ?? null, relevance: candidate.score ?? null, doi: candidate.doi ?? null, basis: 'file order (the writer\'s own ranking)' }))
 const model = parseQuery(query)
 const intent = detectQueryIntent(query)
 const ranking = rankForQuery(candidates, model, { policy, intent })
@@ -78,6 +85,9 @@ const payload = {
   materialSetAside: components.length,
 }
 
+if (options.out) {
+  await writeFile(resolve(options.out), `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+}
 if (options.json) {
   process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
 } else {
