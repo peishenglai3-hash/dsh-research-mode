@@ -1,16 +1,19 @@
 {
   "schema": "research/verification-report/0",
-  "generatedAt": "2026-11-28T10:19:58.796Z",
+  "generatedAt": "2026-11-30T10:53:40.136Z",
   "commit": {
-    "sha": "8220de4124dbc4d90ef1217fe448c98d607c6649",
-    "tree": "dce8f72f317c81a93375a3e9a346a286f0336aff",
-    "branch": "w06",
-    "dirty": false
+    "sha": "47920ff25d678acd491955c63f778aa2706c786b",
+    "tree": "d947db548161f82eb16a8b74bd1f3f74d3743baf",
+    "branch": "w07",
+    "dirty": true,
+    "codeDigest": "066c593a9fea1ba6f4975620469c99d35578ae00f2ced0663be9b5c782dd48bc",
+    "codeDigestScope": "git ls-tree -r HEAD, excluding docs/",
+    "reportSelfReference": "commit.sha is HEAD when this ran; committing the report creates a child commit with the same codeDigest"
   },
   "host": {
     "dshVersion": "0.2.3-alpha.2",
     "profile": "w05test",
-    "preset": "web + research bundles (merged w06)"
+    "preset": "web + research bundles"
   },
   "artifacts": [
     {
@@ -76,7 +79,7 @@
       "id": "tests",
       "command": "node tools/w03/run-tests.mjs",
       "exit": 0,
-      "ms": 2321,
+      "ms": 1655,
       "summary": "ℹ tests 270 · ℹ pass 270 · ℹ fail 0",
       "stdoutTail": [
         "ℹ tests 270",
@@ -86,14 +89,14 @@
         "ℹ cancelled 0",
         "ℹ skipped 0",
         "ℹ todo 0",
-        "ℹ duration_ms 2205.6415"
+        "ℹ duration_ms 1467.8203"
       ]
     },
     {
       "id": "containment",
       "command": "node tools/w01/probe-containment.mjs",
       "exit": 0,
-      "ms": 254,
+      "ms": 181,
       "summary": "PROBE RESULT: PASS (28 vectors, 28 executed, 0 skipped, 0 unexpected)",
       "stdoutTail": [
         "[OK  ] notebook: in-root ok.ipynb (positive)                ALLOWED   ",
@@ -103,14 +106,14 @@
         "[OK  ] host: provenance target id is a name (positive)      ALLOWED   ",
         "PROBE RESULT: PASS (28 vectors, 28 executed, 0 skipped, 0 unexpected)",
         "scope: published research-host / research-phase2-notebook / research-phase2-replay paths only",
-        "fixture: C:\\Users\\35636\\AppData\\Local\\Temp\\w05-containment-5b1Ore"
+        "fixture: C:\\Users\\35636\\AppData\\Local\\Temp\\w05-containment-bbym42"
       ]
     },
     {
       "id": "exec-containment",
       "command": "node tools/w01/probe-exec-containment.mjs",
       "exit": 0,
-      "ms": 100,
+      "ms": 89,
       "summary": "PROBE RESULT: PASS (12 vectors, 0 unexpected)",
       "stdoutTail": [
         "[OK  ] absolute C:\\Windows\\win.ini                      REFUSED — notebook path escapes project root: C:\\Windows\\win.ini",
@@ -127,7 +130,7 @@
       "id": "preflight",
       "command": "node tools/release/npm-preflight.mjs",
       "exit": 0,
-      "ms": 79,
+      "ms": 87,
       "summary": "NPM PREFLIGHT: PASS (111/111)",
       "stdoutTail": [
         "[PASS] research-workspace · engines.dsh — >=0.2.1-rc.2 <0.3.0",
@@ -144,7 +147,7 @@
       "id": "packaging",
       "command": "node tools/w05/check-packaging.mjs plugins skills tools",
       "exit": 0,
-      "ms": 365,
+      "ms": 377,
       "summary": "ok: scanned 188 text files, no BOM",
       "stdoutTail": [
         "ok: scanned 188 text files, no BOM"
@@ -152,9 +155,9 @@
     },
     {
       "id": "review-idempotency",
-      "command": "node tools/w05/evidence/probe-review-idempotency.mjs D:\\DSH-Projects\\dsh-research-mode-w06 C:\\Users\\35636\\AppData\\Local\\Temp\\w06-idem-7Fpbdw",
+      "command": "node tools/w05/evidence/probe-review-idempotency.mjs D:\\DSH-Projects\\dsh-research-mode-w07 C:\\Users\\35636\\AppData\\Local\\Temp\\w06-idem-pIuzg3",
       "exit": 0,
-      "ms": 183,
+      "ms": 134,
       "summary": "\"verdict\": \"PASS\"",
       "stdoutTail": [
         "{",

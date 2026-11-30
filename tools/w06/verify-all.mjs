@@ -95,6 +95,13 @@ if (notVerifiedFile && fs.existsSync(notVerifiedFile)) {
   try { notVerified = JSON.parse(fs.readFileSync(notVerifiedFile, 'utf8')) } catch { notVerified = [] }
 }
 
+// A verification report cannot contain the hash of the commit that contains it: writing the
+// report changes the tree. Record the code identity separately, excluding docs/, so "did the code
+// change?" is answerable without the self-reference.
+const lsTree = git(['ls-tree', '-r', 'HEAD']) ?? ''
+const codeLines = lsTree.split('\n').filter((line) => line && !line.includes('\tdocs/')).join('\n')
+const codeDigest = crypto.createHash('sha256').update(codeLines).digest('hex')
+
 const report = {
   schema: 'research/verification-report/0',
   generatedAt: new Date().toISOString(),
@@ -103,6 +110,10 @@ const report = {
     tree: git(['rev-parse', 'HEAD^{tree}']),
     branch: git(['rev-parse', '--abbrev-ref', 'HEAD']),
     dirty: (git(['status', '--porcelain']) ?? '') !== '',
+    // Stable identity for the source tree, independent of this report file.
+    codeDigest,
+    codeDigestScope: 'git ls-tree -r HEAD, excluding docs/',
+    reportSelfReference: 'commit.sha is HEAD when this ran; committing the report creates a child commit with the same codeDigest',
   },
   host: { dshVersion, profile, preset },
   artifacts,
