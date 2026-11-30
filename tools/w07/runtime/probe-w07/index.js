@@ -1,4 +1,4 @@
-﻿/**
+/**
  * W07 runtime lane probe: business-level concurrency, fault and containment cases, run INSIDE a
  * real isolated DSH host process.
  *

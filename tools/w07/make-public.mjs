@@ -16,6 +16,7 @@ const cwd = process.cwd()
 const EXCLUDE = [
   'tools/w05/evidence',            // red/green probe logs: temp dirs, machine paths
   'tools/w06/runtime',             // dev harness hardcoded to one machine's asar/profile
+  'tools/w07/runtime',             // CDP/race/kill9 harness: machine-specific asar and profile paths
   'docs/w05',                      // capability snapshot with file: D:/... entries
   'docs/w06/verification-report.json',
   'docs/w07/release-check.json',
