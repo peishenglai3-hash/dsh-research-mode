@@ -131,11 +131,12 @@ than none.
 
 ## Status
 
-Early — repository milestone `0.2.2` ([CHANGELOG](./CHANGELOG.md)). The version has four layers and
-they do not move together: source `0.2.2`, npm `@peisheng_lai/dsh-research-host` `0.2.1`
-(0.2.2 is not published; publishing needs an interactive WebAuthn window), Desktop runtime
+Early — repository milestone `0.3.0-w07` ([CHANGELOG](./CHANGELOG.md)). The version has four layers
+and they do not move together: source `0.3.0-w07`, npm `@peisheng_lai/dsh-research-host` `0.2.1`
+(nothing after that is published; publishing needs an interactive WebAuthn window), Desktop runtime
 `0.2.3-alpha.2`, and the PATH `dsh` CLI `0.1.7-rc.2` (a different install — do not use it to manage
-a Desktop profile). The evidence layer and the local data layout are
+a Desktop profile). See [`docs/w07/PUBLIC-RELEASE.md`](./docs/w07/PUBLIC-RELEASE.md) for what this
+slice does and does not claim. The evidence layer and the local data layout are
 exercised by a real acceptance suite and by CI; the reading/parsing path depends on an external PDF
 parser (Docling) and is documented as such, including its measured cost — conversions of the same
 two-page fixture took 115 s and 317 s, and the MCP surface exposes anchors but not page numbers.
