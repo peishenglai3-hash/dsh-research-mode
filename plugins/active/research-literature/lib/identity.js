@@ -31,10 +31,11 @@
 //       proves nothing about what work the record describes.
 import { createHash } from 'node:crypto'
 import { normalizeArxivId, normalizeDoi, normalizeTitle, normalizeYear, titleSimilarity, titleTokens } from './text.js'
+import { EDITION_TERMS } from './vocab-w07.js'
 
 export const ID_KINDS = Object.freeze(['work', 'version', 'content', 'artifact'])
 
-export const VERSION_TYPES = Object.freeze(['published', 'accepted', 'preprint', 'corrected', 'retracted', 'unknown'])
+export const VERSION_TYPES = Object.freeze(['published', 'accepted', 'preprint', 'corrected', 'retracted', 'edition', 'translation', 'unknown'])
 
 export const KNOWLEDGE_STATUS = Object.freeze(['current', 'corrected', 'retracted', 'withdrawn', 'unknown'])
 
@@ -60,10 +61,16 @@ export function firstAuthorKey(authors) {
 /**
  * Work identity.
  *
- * Identifier first (DOI, then arXiv without version, then OSF without version) because those
- * are the only claims another party can check. Without one, title+year+first author — three
- * independent agreeing facts — and *only* then, with a stated weak confidence, title+year.
- * A bare title never becomes a work ID on its own.
+ * Identifier first (DOI, then arXiv without version, then OSF without version, then ISBN)
+ * because those are the only claims another party can check. Without one, title+year+first
+ * author — three independent agreeing facts — and *only* then, with a stated weak confidence,
+ * title+year. A bare title never becomes a work ID on its own.
+ *
+ * ISBN was added in W07 for one reason: an edition or a translation frequently has no DOI,
+ * and without a book identifier the only identity available was title+year, which is exactly
+ * the pair that a new edition *changes*. A 1975 printing and a 2001 printing of the same book
+ * are one work and two editions, and the identifier that survives the difference is the ISBN
+ * of the *original* work, when the record supplies one.
  */
 export function workIdFor(candidate) {
   const doi = normalizeDoi(candidate?.doi)
@@ -75,16 +82,90 @@ export function workIdFor(candidate) {
   }
   const osf = typeof candidate?.osfId === 'string' && candidate.osfId.trim() !== '' ? candidate.osfId.trim().replace(/_v\d+$/, '').toLowerCase() : null
   if (osf) return { id: `work:osf:${osf}`, basis: 'osf', strength: 'identifier', key: osf }
+  const isbn = normalizeIsbn(candidate?.isbn ?? candidate?.originalIsbn)
+  if (isbn) return { id: `work:isbn:${isbn}`, basis: 'isbn', strength: 'identifier', key: isbn }
   const title = normalizeTitle(candidate?.title)
   if (title === '') return null
   const year = normalizeYear(candidate?.year)
   const author = firstAuthorKey(candidate?.authors)
+  // For books, the printing year is a property of the *edition*, not of the work. Including it
+  // would give 《1844年经济学哲学手稿》 1975 and 2000 two work IDs, and then "same work, two
+  // editions" would be impossible to express. So a book with an author is keyed on title+author
+  // and the year moves into the version key. Recorded as `title_author` so a reader can see
+  // which three facts were used.
+  if (author && BOOKISH.has(typeOf(candidate))) {
+    return {
+      id: `work:ti:${shortHash(`${title}|${author}`)}`,
+      basis: 'title_author',
+      strength: 'title_year_author',
+      key: `${title}|${author}`,
+      note: 'book: the printing year is treated as a version property, not a work property',
+    }
+  }
   if (author) {
     return { id: `work:ti:${shortHash(`${title}|${year ?? 'unknown'}|${author}`)}`, basis: 'title_year_author', strength: 'title_year_author', key: `${title}|${year ?? 'unknown'}|${author}` }
   }
   // Weak on purpose: title+year collides across journals, translations and series reports.
   // Recorded with a `weak:` prefix so nothing downstream can mistake it for an identifier.
   return { id: `work:ti:weak:${shortHash(`${title}|${year ?? 'unknown'}`)}`, basis: 'title_year', strength: 'weak', key: `${title}|${year ?? 'unknown'}` }
+}
+
+/** ISBN-10/13, hyphens and spaces removed, X kept. Not a validity check — a normalisation. */
+export function normalizeIsbn(input) {
+  if (typeof input !== 'string' && typeof input !== 'number') return null
+  const raw = String(input).replace(/[\s-]/g, '').toUpperCase()
+  if (!/^(?:\d{9}[\dX]|\d{13})$/.test(raw)) return null
+  return raw
+}
+
+const BOOKISH = new Set(['book', 'monograph', 'book-chapter', 'reference-book', 'edited-book', 'dissertation'])
+
+/**
+ * Which printing / language / edition a record describes.
+ *
+ * The distinction this has to keep, because getting it wrong deletes a text:
+ *
+ *   同一著作不同版本   马克思《1844年经济学哲学手稿》1975 版 / 2000 版  — one work, two editions
+ *   同一著作不同译本   Capital, vol. 1, 人民出版社 vs Penguin          — one work, two translations
+ *   同题不同作         two books both called 《社会学》                — two works (title collision)
+ *
+ * So an edition number and a translator are noted here and used as *version* keys, never as
+ * work keys. They can separate two records of one work; they can never merge two works.
+ */
+export function editionOf(candidate) {
+  const title = String(candidate?.title ?? '')
+  const venue = String(candidate?.venue ?? candidate?.publisher ?? '')
+  const haystack = `${title} ${venue} ${String(candidate?.edition ?? '')} ${String(candidate?.translator ?? '')}`
+  let edition = null
+  for (const pattern of EDITION_TERMS.edition) {
+    const match = haystack.match(pattern)
+    if (match) { edition = match[1] ? String(match[1]) : 'revised'; break }
+  }
+  if (edition === null && candidate?.edition !== undefined && candidate.edition !== null && String(candidate.edition).trim() !== '') {
+    edition = String(candidate.edition).trim()
+  }
+  const translator = typeof candidate?.translator === 'string' && candidate.translator.trim() !== ''
+    ? candidate.translator.trim()
+    : EDITION_TERMS.translation.some((pattern) => pattern.test(haystack)) && /译/.test(haystack)
+      ? (title.match(/([^\s，,]{1,12})\s*译/) ?? [])[1] ?? 'unnamed'
+      : null
+  const isTranslation = translator !== null
+  const chapter = (EDITION_TERMS.chapter.map((pattern) => title.match(pattern)).find(Boolean) ?? [])[1] ?? null
+  return {
+    edition,
+    translator,
+    isTranslation,
+    chapter,
+    language: candidate?.language ?? null,
+    publisher: candidate?.publisher ?? null,
+    isbn: normalizeIsbn(candidate?.isbn),
+    // Recorded so a caller can see that "same title" was not the whole story.
+    evidence: [
+      edition ? `edition ${edition}` : null,
+      isTranslation ? `translation (translator ${translator})` : null,
+      chapter ? `chapter ${chapter}` : null,
+    ].filter(Boolean),
+  }
 }
 
 /**
@@ -104,16 +185,27 @@ export function versionIdFor(candidate, { contentSha256 = null } = {}) {
   const osf = typeof candidate?.osfId === 'string' && candidate.osfId.trim() !== '' ? candidate.osfId.trim().toLowerCase() : null
   const doi = normalizeDoi(candidate?.doi)
   const knowledge = knowledgeStatusFor(candidate)
+  // Which printing/language this record is, judged from metadata only. Computed for every
+  // record so `versionIdFor` can name an edition instead of hashing it.
+  const edition = editionOf(candidate)
+  const bookish = BOOKISH
 
   let type = 'unknown'
   if (knowledge === 'retracted') type = 'retracted'
   else if (knowledge === 'corrected') type = 'corrected'
+  else if (bookish.has(typeOf(candidate)) && edition.isTranslation) type = 'translation'
+  else if (bookish.has(typeOf(candidate)) && edition.edition) type = 'edition'
   else if (candidate?.versionType === 'published' || candidate?.versionType === 'accepted') type = published ? 'published' : 'accepted'
   else if (arxiv || candidate?.versionType === 'preprint') type = 'preprint'
   else if (osf) type = 'preprint'
 
   let key = null
   if (type === 'retracted' || type === 'corrected') key = normalizeDoi(candidate?.updateDoi) ?? contentSha256?.slice(0, 16) ?? 'notice'
+  // An edition or a translation is a version of the work, and it is *named* by what differs:
+  // the edition number, or the language and translator. Falling back to the content hash would
+  // make two editions of one book look like two books; a bare DOI would make them one record.
+  else if (type === 'edition') key = `ed:${edition.edition}`
+  else if (type === 'translation') key = `tr:${edition.language ?? 'und'}:${normalizeTitle(edition.translator ?? 'unnamed') || 'unnamed'}`
   else if (type === 'published' && doi) key = doi
   else if (type === 'preprint' && arxiv) key = arxiv
   else if (type === 'preprint' && osf) key = osf
@@ -126,9 +218,14 @@ export function versionIdFor(candidate, { contentSha256 = null } = {}) {
     workId: work.id,
     type,
     key,
+    edition: type === 'edition' || type === 'translation' ? edition : null,
     // A version known only by its hash is a version we cannot name; say so.
     identifiedBy: key.startsWith('h:') ? 'content_hash' : 'identifier',
   }
+}
+
+function typeOf(candidate) {
+  return String(candidate?.type ?? '').toLowerCase()
 }
 
 /** Retraction/correction state, from metadata only. Never inferred from text. */
@@ -250,6 +347,27 @@ export function classifyRelation(incoming, existing) {
   const authorsAgree = leftAuthor !== null && rightAuthor !== null && leftAuthor === rightAuthor
   const authorsDiffer = leftAuthor !== null && rightAuthor !== null && leftAuthor !== rightAuthor
 
+  // Editions and translations, before the generic title branches. Two printings of one book
+  // share a title, an author and often a year; the thing that separates them is the edition or
+  // the translator, and if it is present it decides. Neither is ever a merge.
+  if (similarity >= 0.8 && authorsAgree) {
+    const leftEdition = editionOf(left)
+    const rightEdition = editionOf(right)
+    const leftBook = BOOKISH.has(String(left.type ?? '').toLowerCase()) || leftEdition.edition !== null || leftEdition.isTranslation
+    const rightBook = BOOKISH.has(String(right.type ?? '').toLowerCase()) || rightEdition.edition !== null || rightEdition.isTranslation
+    if (leftBook || rightBook) {
+      if (leftEdition.edition !== null && rightEdition.edition !== null && leftEdition.edition !== rightEdition.edition) {
+        return { kind: 'same_work_new_version', merge: false, reason: `editions ${rightEdition.edition} and ${leftEdition.edition} of the same work: one work, two versions, kept separate` }
+      }
+      if (leftEdition.isTranslation !== rightEdition.isTranslation) {
+        return { kind: 'same_work_new_version', merge: false, reason: `one record is a translation (${leftEdition.translator}) and the other is not: same work, different version` }
+      }
+      if (leftEdition.isTranslation && rightEdition.isTranslation && normalizeTitle(leftEdition.translator ?? '') !== normalizeTitle(rightEdition.translator ?? '')) {
+        return { kind: 'same_work_new_version', merge: false, reason: `two translations of one work (${rightEdition.translator} vs ${leftEdition.translator})` }
+      }
+    }
+  }
+
   if (similarity >= 0.9 && authorsDiffer) {
     return { kind: 'different_work_similar_title', merge: false, reason: `titles agree (${similarity.toFixed(2)}) but first authors differ (${rightAuthor} vs ${leftAuthor})` }
   }
@@ -351,5 +469,52 @@ export function locateIdentityEvidence({ text = '', identity = {}, xmpTitle = nu
       : weak.length > 0
         ? `weak evidence only (${weak.map((entry) => `${entry.kind}@${entry.zone}`).join(',')}): a DOI or a title that appears only away from the front matter cannot identify the file — it may be a citation`
         : 'no identity evidence in the readable text',
+  }
+}
+
+/**
+ * Re-check a stored record's bytes against the hash recorded when they were written.
+ *
+ * W06 recorded `contentSha256` per record and could notice an ORPHAN_PAYLOAD at store level.
+ * What it could not say is *which* of the three things happened, and they are not
+ * interchangeable: a file that is gone can be re-fetched, a file whose bytes changed must not
+ * be trusted as the thing that was verified, and a file we cannot read tells us nothing at all.
+ * Collapsing them into "problem" is how a tampered file gets re-verified by accident.
+ *
+ *   OK         — the bytes hash to the recorded value: still the artifact that was verified
+ *   MISSING    — nothing at that path; the identity is unchanged, the evidence is gone
+ *   TAMPERED   — bytes present, hash differs: this is no longer the verified artifact, and any
+ *                earlier FILE_VERIFIED verdict does not carry over to it
+ *   UNREADABLE — a file exists but cannot be read (permissions, lock): no verdict is possible
+ *
+ * `readFile` is injected so this is testable without a filesystem.
+ */
+export async function verifyPayloadIntegrity(record, { readFile, path = null } = {}) {
+  const expected = record?.payload?.sha256 ?? record?.contentSha256 ?? null
+  const target = path ?? record?.payload?.path ?? null
+  if (!expected) return { status: 'UNKNOWN', expected: null, actual: null, note: 'the record carries no content hash, so its bytes cannot be re-checked' }
+  if (!target) return { status: 'UNKNOWN', expected, actual: null, note: 'the record names no payload path' }
+  if (typeof readFile !== 'function') return { status: 'UNKNOWN', expected, actual: null, path: target, note: 'no reader was supplied' }
+  let buffer
+  try {
+    buffer = await readFile(target)
+  } catch (error) {
+    const code = error?.code ?? null
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { status: 'MISSING', expected, actual: null, path: target, note: 'the payload file is gone; the record still describes the work, but the bytes it verified are no longer here' }
+    }
+    return { status: 'UNREADABLE', expected, actual: null, path: target, note: `the payload exists but could not be read (${code ?? 'unknown error'}); no verdict is possible` }
+  }
+  const actual = sha256(buffer)
+  if (actual === expected) {
+    return { status: 'OK', expected, actual, bytes: buffer.length, path: target, note: 'recomputed hash matches the recorded hash' }
+  }
+  return {
+    status: 'TAMPERED',
+    expected,
+    actual,
+    bytes: buffer.length,
+    path: target,
+    note: 'the bytes at this path are NOT the bytes that were verified; a prior FILE_VERIFIED verdict must not be transferred to them',
   }
 }

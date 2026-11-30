@@ -7,7 +7,7 @@
 // supports, and a failure never becomes an exception: a caller that runs 5 works must get
 // 5 results even when 2 of them die.
 import { getJson, getText, httpGet, withRetry } from './http.js'
-import { arxivById, crossrefByDoi, mergeDiscovery, osfByPreprintId, pickBest, rankScore, readLandingPage, resolveDoiHandle, searchArxiv, searchCrossref, searchOpenAlex, searchOsf, openAlexByDoi } from './sources.js'
+import { arxivById, crossrefByDoi, mergeDiscovery, osfByPreprintId, pickBest, rankScore, readLandingPage, resolveDoiHandle, searchArxiv, searchCrossref, searchCrossrefTitle, searchOpenAlex, searchOpenAlexTitle, searchOsf, openAlexByDoi } from './sources.js'
 import { buildFulltextTargets, describeChain, planFulltext, probeDoiLanding } from './fulltext.js'
 import { verifyFile, verifyMetadata } from './verify.js'
 import { appendEvent, commitRecord, findDuplicate, openStore, recordIdFor } from './store.js'
@@ -15,6 +15,7 @@ import { contentHashOf, identityBundle } from './identity.js'
 import { readFile } from 'node:fs/promises'
 import { errorBrief, normalizeArxivId, normalizeDoi, normalizeTitle } from './text.js'
 import { parseQuery, rankForQuery } from './relevance.js'
+import { detectQueryIntent } from './titlemode.js'
 
 export const STATES = Object.freeze([
   'FOUND',
@@ -187,13 +188,20 @@ export async function discover(lookup, deps, options = {}) {
     step(steps, 'discover', startedAt, { status: 'FAILED', detail: 'empty query' })
     return { candidates: [], channels, steps, error: { reason: 'empty_query', detail: 'no query, DOI, arXiv id, OSF id or URL supplied' } }
   }
-  const [openalex, arxiv, crossref, socarxiv] = await Promise.all([
+  const intent = detectQueryIntent(query)
+  const policy = options.policy ?? null
+  // A whole-title query gets the title fields as well. A subject query does not: asking
+  // Crossref's title field for a list of keywords returns nothing useful and costs a request.
+  const titleMode = intent.kind === 'whole_title' && options.titleChannels !== false
+  const [openalex, arxiv, crossref, socarxiv, crossrefTitle, openalexTitle] = await Promise.all([
     searchOpenAlex({ query, perPage: limit, getJson: deps.getJson, mailto: email }),
     searchArxiv({ query, maxResults: Math.min(limit, 10), deps }),
     searchCrossref({ query, rows: Math.min(limit, 10), deps }),
     searchOsf({ query, size: Math.min(limit, 10), deps }),
+    titleMode ? searchCrossrefTitle({ query: intent.title ?? query, rows: Math.min(limit, 10), deps }) : null,
+    titleMode ? searchOpenAlexTitle({ query: intent.title ?? query, perPage: Math.min(limit, 10), getJson: deps.getJson, mailto: email }) : null,
   ])
-  for (const result of [openalex, arxiv, crossref, socarxiv]) {
+  for (const result of [openalex, arxiv, crossref, socarxiv, crossrefTitle, openalexTitle].filter(Boolean)) {
     log({
       channel: result.channel,
       ok: result.ok,
@@ -207,10 +215,10 @@ export async function discover(lookup, deps, options = {}) {
   }
   // Crossref keyword search is a poor relevance engine but a useful corroborator; its rows
   // are included and ranked on their own fit, never promoted because they are downloadable.
-  const merged = mergeDiscovery([openalex, arxiv, crossref, socarxiv])
+  const merged = mergeDiscovery([openalex, arxiv, crossref, socarxiv, crossrefTitle, openalexTitle].filter(Boolean))
   // Ordering happens here and only here for a keyword search: by relevance to the query,
   // with availability carried alongside and reported but not scored.
-  const ranking = rankForQuery(merged, parseQuery(query))
+  const ranking = rankForQuery(merged, parseQuery(query), { policy, intent })
   const candidates = orderByRanking(merged, ranking)
   const okChannels = channels.filter((entry) => entry.ok).length
   step(steps, 'discover', startedAt, {
@@ -220,7 +228,15 @@ export async function discover(lookup, deps, options = {}) {
   if (candidates.length === 0 && okChannels === 0) {
     return { candidates, channels, steps, ranking, error: { reason: 'all_channels_failed', detail: channels.map((entry) => `${entry.channel}:${entry.error?.kind ?? 'unknown'}`).join(', ') } }
   }
-  return { candidates, channels, steps, ranking, error: candidates.length ? null : { reason: 'no_candidates', detail: `every channel answered but none matched "${query}"` } }
+  return {
+    candidates,
+    channels,
+    steps,
+    ranking,
+    intent: { kind: intent.kind, title: intent.title, confidence: intent.confidence, signals: intent.signals, reason: intent.reason },
+    titleChannels: titleMode ? 'queried (crossref-title, openalex-title)' : 'not queried (subject search)',
+    error: candidates.length ? null : { reason: 'no_candidates', detail: `every channel answered but none matched "${query}"` },
+  }
 }
 
 /**
@@ -253,6 +269,8 @@ export function orderByRanking(candidates, ranking) {
     candidate.relevanceReasons = entry?.reasons ?? []
     candidate.availability = entry?.availability ?? null
     candidate.comparability = entry?.comparability ?? null
+    candidate.relevanceUncertainty = entry?.uncertainty ?? null
+    candidate.componentKind = entry?.dimensions?.component?.classification?.kind ?? null
     return candidate
   })
 }

@@ -260,8 +260,43 @@ export async function searchCrossref({ query, rows = 10, deps = {} }, _unused) {
   return channelResult('crossref', { ok: true, url: url.toString(), elapsedMs: result.elapsedMs, attempts: result.attempts, count: candidates.length, candidates })
 }
 
-export async function crossrefByDoi(doi, deps = {}) {
+// --- title channels -----------------------------------------------------------------
+//
+// A known-item search ("find the paper called X") and a subject search ("find papers about X")
+// are different queries against different fields, and Crossref's `query` field does not
+// expose the difference. These two channels ask the index for the title specifically.
+//
+// They are not a recall guarantee. If an index does not hold the title, no field makes it
+// appear — which is why the caller pairs them with the known-item verdict in titlemode.js
+// rather than treating "title channel returned rows" as "the target was found".
+
+export async function searchCrossrefTitle({ query, rows = 10, deps = {} }) {
   const http = deps.getJson
+  const url = new URL(`${CROSSREF_API}/works`)
+  url.searchParams.set('query.title', String(query ?? ''))
+  url.searchParams.set('rows', String(Math.min(50, Math.max(1, rows))))
+  const result = await http(url.toString(), { headers: { 'user-agent': POLITE, accept: 'application/json' }, retry: { maxAttempts: 3 } })
+  if (!result.ok) return failure('crossref-title', url.toString(), result)
+  const items = Array.isArray(result.value?.json?.message?.items) ? result.value.json.message.items : []
+  const candidates = items.map(crossrefItemToCandidate).filter(Boolean).map((candidate) => ({ ...candidate, channels: ['crossref-title'] }))
+  return channelResult('crossref-title', { ok: true, url: url.toString(), elapsedMs: result.elapsedMs, attempts: result.attempts, count: candidates.length, candidates })
+}
+
+export async function searchOpenAlexTitle({ query, perPage = 10, signal, getJson, mailto = '' }, deps = {}) {
+  const http = getJson ?? deps.getJson
+  const url = new URL(`${OPENALEX_API}/works`)
+  // Quoted so OpenAlex treats the string as a phrase; the quotes are part of the filter value.
+  url.searchParams.set('filter', `title.search:"${String(query ?? '').replace(/"/g, '')}"`)
+  url.searchParams.set('per-page', String(Math.min(50, Math.max(1, perPage))))
+  if (mailto) url.searchParams.set('mailto', mailto)
+  const result = await http(url.toString(), { signal, headers: { 'user-agent': POLITE, accept: 'application/json' }, retry: { maxAttempts: 3 } })
+  if (!result.ok) return failure('openalex-title', url.toString(), result)
+  const rows = Array.isArray(result.value?.json?.results) ? result.value.json.results : []
+  const candidates = rows.map(openAlexWorkToCandidate).filter(Boolean).map((candidate) => ({ ...candidate, channels: ['openalex-title'] }))
+  return channelResult('openalex-title', { ok: true, url: url.toString(), elapsedMs: result.elapsedMs, attempts: result.attempts, count: candidates.length, candidates })
+}
+
+export async function crossrefByDoi(doi, deps = {}) {  const http = deps.getJson
   const normalized = normalizeDoi(doi)
   if (!normalized) return { ok: false, candidates: [], error: { kind: 'input', message: 'not a DOI' }, attempts: [], elapsedMs: 0 }
   const url = `${CROSSREF_API}/works/${encodeURIComponent(normalized)}`

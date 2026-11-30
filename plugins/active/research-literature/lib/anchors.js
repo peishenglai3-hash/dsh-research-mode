@@ -31,6 +31,7 @@
 import { createHash } from 'node:crypto'
 import { inflateRawSync, inflateSync } from 'node:zlib'
 import { extractTextRuns, inspectDocument, sniffFormat } from './formats.js'
+import { extractDelegated } from './pdfbridge.js'
 
 export const ANCHOR_KINDS = Object.freeze(['page_order', 'printed_page', 'unpaginated', 'unreadable', 'char_offset'])
 
@@ -375,4 +376,80 @@ export function confirmAnchor({ pageOrder = null, printedLabel = null, confirmed
 /** A stable fingerprint of the bytes an anchor belongs to. An anchor without it is unusable. */
 export function documentFingerprint(buffer) {
   return createHash('sha256').update(buffer).digest('hex')
+}
+
+/**
+ * Pagination through a mature extractor first, the built-in parser second.
+ *
+ * The built-in parser refuses, by name, six classes of document. Refusing is honest, but a
+ * refusal is not a fix: a Chinese PDF set in a subset font produced no text at all. This
+ * function tries PyMuPDF/pypdf, and falls back to `pagination()` — with the fallback *stated*
+ * in `extraction.degradation`, so a reader can tell whether the text came from a mature
+ * extractor or from ours.
+ *
+ * What is deliberately unchanged: page order is still page order. A better extractor reads
+ * characters, not the number a journal printed in the margin, so `printedLabelCandidates`
+ * stays a candidate list until a human confirms it.
+ */
+export function paginationDelegated(buffer, { compareEngines = true, engine = null } = {}) {
+  const builtin = pagination(buffer)
+  const bridge = extractDelegated(buffer, { compareEngines, engine })
+  if (!bridge.ok) {
+    return {
+      ...builtin,
+      extraction: {
+        delegated: false,
+        engine: 'builtin',
+        degradation: bridge.degradation ?? 'builtin_only',
+        reason: bridge.reason ?? null,
+        detail: bridge.detail ?? null,
+        probe: bridge.probe ?? null,
+        note: 'delegated extraction did not run; the built-in result stands and carries its own refusals',
+      },
+    }
+  }
+  const pageText = bridge.pages.map((page) => page.text ?? '').join('\n')
+  const text = assessTextReliability({ format: 'pdf', textSample: pageText })
+  const labels = inferPrintedLabels(bridge.pages)
+  return {
+    kind: text.reliable ? 'paged' : bridge.scanning ? 'paged_unreadable_text' : 'paged_unreadable_text',
+    pageCount: bridge.pageCount || null,
+    pageCountBasis: `counted by ${bridge.engine}`,
+    pageOrderAvailable: bridge.pages.length > 0,
+    printedLabelsAvailable: labels.candidates.length > 0,
+    reliable: text.reliable,
+    reason: text.reliable ? null : (bridge.scanning ? 'scanned_no_text_layer' : text.reasons?.[0] ?? null),
+    boundaries: [
+      ...(bridge.encrypted ? ['encrypted_stream_opened_with_empty_password'] : []),
+      ...(bridge.cidSuspect ? ['cid_font_glyph_codes'] : []),
+      ...(bridge.scanning ? ['scanned_no_text_layer'] : []),
+      'column_order_not_detected',
+      'page_order_is_not_printed_page_number',
+      ...(bridge.pages.some((page) => page.text.length > 0) ? [] : []),
+    ],
+    text,
+    printedLabelCandidates: labels.candidates.slice(0, 40),
+    printedLabelSequenceConsistent: labels.sequenced === true,
+    // The upgrade, stated: which extractor ran, what it could not do, and whether this is the
+    // primary engine or a fallback.
+    extraction: {
+      delegated: true,
+      engine: bridge.engine,
+      enginesTried: bridge.enginesTried,
+      degradation: bridge.degradation,
+      encrypted: bridge.encrypted,
+      scanning: bridge.scanning,
+      cidSuspect: bridge.cidSuspect,
+      garble: bridge.garble,
+      emptyPages: bridge.emptyPages,
+      pageErrors: bridge.pageErrors,
+      pageNumbering: bridge.pageNumbering,
+      notes: bridge.notes,
+      builtinComparison: {
+        kind: builtin.kind,
+        reliable: builtin.reliable,
+        reason: builtin.reason ?? null,
+      },
+    },
+  }
 }
