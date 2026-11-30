@@ -19,10 +19,43 @@ description: Run a real literature loop — discover across OpenAlex/arXiv/Cross
 | 入口 | 用法 | 是否需要挂载 |
 |---|---|---|
 | Host 工具 | `research_literature_discover` / `_verify` / `_fetch` / `_ingest` / `_status` | 需要在 profile 中启用该 bundle |
-| CLI（V2，推荐） | `node tools/w06/literature/cli.mjs <search\|rank\|verify\|fetch\|ingest\|status\|anchors\|audit-url\|scan\|pack\|retained>` | **不需要**挂载、不需要安装 |
+| CLI（V2.1，推荐） | `node tools/w07/literature/cli.mjs <search\|rank\|criteria\|retained\|fetch\|ingest\|status\|parse\|identity-cases\|pack\|packcheck>` | **不需要**挂载、不需要安装 |
+| CLI（V2，保留） | `node tools/w06/literature/cli.mjs <search\|rank\|verify\|fetch\|ingest\|status\|anchors\|audit-url\|scan\|pack\|retained>` | 同上；用于 W06 复现与回归 |
 | CLI（W05，保留） | `node tools/w05/literature/cli.mjs <search\|verify\|fetch\|ingest\|status\|run>` | 同上；按旧排序语义，仅用于 W05 回归 |
 
 两个 CLI 与工具调用的是同一个 `plugins/active/research-literature/lib/pipeline.js`，行为一致；差别只在输出形态。
+
+### V2.1：先分清"找这一篇"和"找这个题"
+
+整标题查询（带 `《…》`／引号／`title:` 前缀，或长且不超过三个词并含标题标点）走**已知条目**通道：
+额外打 Crossref `query.title` 与 OpenAlex `title.search`，并给出两种结论之一：
+
+- `known_item_found`：目标返回了，附相似度；
+- `known_item_not_found`：**没返回**，附最接近的近似项与相似度，并明确要求"不要把排序列表当成答案"。
+
+这不是召回魔法：索引里没有的标题仍然找不到。它保证的是**失败可见**，而不是把三篇共用了标题末几个字的论文说成是答案。
+
+### V2.1：五个分列维度 + 不确定性
+
+`topic` / `object` / `dataset` / `component` / `titleMatch` 各自成列，`method` / `sourceType` / `time` 按需参与。
+`availability` 与 `uncertainty` 是**并列字段**，都不进分数：
+
+- `object` 支持**嵌套部分分**：问 `城乡`、答 `乡村` 是 0.6（部分证据），不是 0；问 `乡村`、答 `城市` 仍是 0。读者说"严格区分对象"就回到严格模式。
+- `dataset`：查询点名了 **CEPS/CFPS/CGSS…** 时，用没用这个数据源本身就是一个维度。
+- `component`：Crossref 的 `Decision letter for …` / `Review for …` / 编辑部文字**不是**关于该主题的论文，默认移入 `setAside`（可恢复、带理由），不占 top-3。
+- `uncertainty` 给 `low|medium|high` 与具体成因（无摘要、靠词典桥接、只有一个词命中、数据集缺失、对象嵌套…），**不改变**分数。
+
+### V2.1：一句话改筛选，并留下理由
+
+```powershell
+node tools/w07/literature/cli.mjs criteria --from saved.json "只要开放全文的"
+node tools/w07/literature/cli.mjs criteria --from saved.json "保留评审文书"
+node tools/w07/literature/cli.mjs search "<查询>" --criteria "加上专著"
+```
+
+每条生效的改动都记下**用户原话**、字段、前后值；表里没有的说法打印 `NOT ACTED ON`，**不假装照做**。
+命令会对同一个候选池跑两遍并逐条打印位置变化，以及每一个被 `setAside` 的项目和恢复它的那句话。
+`ranked + setAside + notComparable == 候选池总数`：可获取性**从不**导致删除。
 
 ### 合题性与可得性是两个字段，不是一件事
 

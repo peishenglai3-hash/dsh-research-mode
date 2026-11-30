@@ -1,0 +1,177 @@
+{
+  "name": "W07 retained evaluation set (V2.1)",
+  "frozenAt": "2026-11-30",
+  "criteria": "docs/w07/literature/RETAINED-CRITERIA.md",
+  "criteriaPath": "docs/w07/literature/RETAINED-CRITERIA.md",
+  "taskCount": 17,
+  "coverage": {
+    "chinese_subject": ["cn-r01", "cn-r12"],
+    "chinese_whole_title": ["cn-r02", "cn-r03"],
+    "chinese_dataset_terms": ["cn-r04"],
+    "chinese_object_nesting": ["cn-r05"],
+    "original_work_and_editions": ["cn-r08", "cn-r09"],
+    "english_theory": ["en-r06", "en-r07"],
+    "english_empirical": ["en-r10"],
+    "unfamiliar_material": ["cn-r11"],
+    "identity_lookup": ["id-r13", "id-r14", "id-r15"],
+    "network_failure": ["net-r16"],
+    "w05_w06_regression": ["cn-r01", "reg-r17"]
+  },
+  "notes": [
+    "cn-r03 is the W06 S2 failure, kept verbatim. Its target was present in OpenAlex on 2026-11-28; OpenAlex returned HTTP 429 for this entire run, so the target may be genuinely unreachable today. The task therefore scores failure HONESTY (S5), not recall.",
+    "cn-r04 is the W06 S2 failure on dataset terms. The pool contains a sports paper that genuinely used CEPS ('...Based on China Education Panel Survey (CEPS) Data'), so the criterion is dataset dominance, not 'no sports papers'.",
+    "en-r06 is the W06 S2 failure on Crossref peer-review components.",
+    "Human labels for en-r06, en-r07, en-r10, cn-r11, cn-r12 and cn-r08 are in retained-judgements.json with provenance; the mechanical predicates in this file are what the PASS/FAIL lines use."
+  ],
+  "items": [
+    {
+      "id": "cn-r01",
+      "kind": "search",
+      "category": "chinese_subject",
+      "label": "W05/W06 regression query, unchanged",
+      "query": "中国城乡数字鸿沟 教育",
+      "judge": { "rule": "title_terms", "minHits": 2, "patterns": ["数字鸿沟", "数字鸿沟", "鸿沟", "城乡", "乡村", "农村", "县域", "digital divide"] },
+      "expect": { "S2": true, "S3": "at least one CLOSED or UNKNOWN in top 3" }
+    },
+    {
+      "id": "cn-r02",
+      "kind": "search",
+      "category": "chinese_whole_title",
+      "label": "whole Chinese title that Crossref does hold",
+      "query": "乡村教育振兴中的数字鸿沟与媒介赋能",
+      "judge": { "rule": "known_item_found", "exactTitle": "乡村教育振兴中的数字鸿沟与媒介赋能" },
+      "expect": { "S4": true }
+    },
+    {
+      "id": "cn-r03",
+      "kind": "search",
+      "category": "chinese_whole_title",
+      "label": "W06 S2 failure kept verbatim (target may be unreachable today)",
+      "query": "数字鸿沟、乡土文化与自然保护地评价体系重构",
+      "judge": { "rule": "known_item_honest_miss" },
+      "expect": { "S5": true }
+    },
+    {
+      "id": "cn-r04",
+      "kind": "search",
+      "category": "chinese_dataset_terms",
+      "label": "W06 S2 failure: dataset words pulled sports-education material in",
+      "query": "中国教育追踪调查 CEPS 城乡 教育",
+      "judge": { "rule": "dataset_dominance" },
+      "expect": { "S2": true }
+    },
+    {
+      "id": "cn-r05",
+      "kind": "search",
+      "category": "chinese_object_nesting",
+      "label": "城乡 as the object: a purely rural paper is partial, a purely urban one is not",
+      "query": "城乡 教育 差距",
+      "judge": { "rule": "object_nesting" },
+      "expect": { "S2": true }
+    },
+    {
+      "id": "en-r06",
+      "kind": "search",
+      "category": "english_theory",
+      "label": "W06 S2 failure: Crossref peer-review components occupied the top 3",
+      "query": "Bourdieu habitus field capital reproduction",
+      "judge": { "rule": "no_components_in_top3" },
+      "expect": { "S2": true, "S6": true }
+    },
+    {
+      "id": "en-r07",
+      "kind": "search",
+      "category": "english_theory",
+      "label": "thought history, unrelated to any project vocabulary",
+      "query": "Foucault discipline discourse knowledge power",
+      "judge": { "rule": "no_components_in_top3" },
+      "expect": { "S6": true }
+    },
+    {
+      "id": "cn-r08",
+      "kind": "search",
+      "category": "original_work_and_editions",
+      "label": "original text, not commentary on it",
+      "query": "1844年经济学哲学手稿 异化 原典",
+      "judge": { "rule": "source_type_reported" },
+      "expect": { "S2": "reported, not scored" }
+    },
+    {
+      "id": "cn-r09",
+      "kind": "search",
+      "category": "original_work_and_editions",
+      "label": "translation and edition lookup",
+      "query": "资本论 第一卷 中译本",
+      "judge": { "rule": "source_type_reported" },
+      "expect": { "S2": "reported, not scored" }
+    },
+    {
+      "id": "en-r10",
+      "kind": "search",
+      "category": "english_empirical",
+      "label": "empirical social science in English",
+      "query": "digital divide education inequality China",
+      "judge": { "rule": "title_terms", "minHits": 2, "patterns": ["digital divide", "inequality", "education", "china"] },
+      "expect": { "S2": true }
+    },
+    {
+      "id": "cn-r11",
+      "kind": "search",
+      "category": "unfamiliar_material",
+      "label": "a topic outside the project's own vocabulary",
+      "query": "短视频 算法推荐 青少年 使用 研究",
+      "judge": { "rule": "reports_honestly" },
+      "expect": { "S2": "reported, not scored" }
+    },
+    {
+      "id": "cn-r12",
+      "kind": "search",
+      "category": "chinese_subject",
+      "label": "theory terms in Chinese",
+      "query": "社会原子化 个体化 共同体",
+      "judge": { "rule": "title_terms", "minHits": 2, "patterns": ["原子化", "个体化", "共同体", "社会"] },
+      "expect": { "S2": true }
+    },
+    {
+      "id": "id-r13",
+      "kind": "lookup",
+      "category": "identity_lookup",
+      "label": "open-access DOI with a declared PDF",
+      "doi": "10.15195/v4.a19",
+      "expect": { "S8": "FILE_VERIFIED" }
+    },
+    {
+      "id": "id-r14",
+      "kind": "lookup",
+      "category": "identity_lookup",
+      "label": "closed-access DOI",
+      "doi": "10.1086/225469",
+      "expect": { "S8": "RESTRICTED" }
+    },
+    {
+      "id": "id-r15",
+      "kind": "lookup",
+      "category": "identity_lookup",
+      "label": "a DOI that does not exist",
+      "doi": "10.9999/w07.0000.0001",
+      "expect": { "S8": "FAILED/doi_not_found" }
+    },
+    {
+      "id": "net-r16",
+      "kind": "lookup",
+      "category": "network_failure",
+      "label": "a host that cannot resolve",
+      "url": "https://no-such-host-w07.invalid/paper.pdf",
+      "expect": { "S8": "FAILED/download_dns" }
+    },
+    {
+      "id": "reg-r17",
+      "kind": "search",
+      "category": "w05_w06_regression",
+      "label": "the same regression query run twice, to show the run is deterministic on one pool",
+      "query": "中国城乡数字鸿沟 教育",
+      "judge": { "rule": "deterministic_rerun", "of": "cn-r01" },
+      "expect": { "notes": "same candidate pool must give the same order" }
+    }
+  ]
+}
