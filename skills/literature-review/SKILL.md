@@ -27,8 +27,19 @@ description: Build a traceable literature review with retrieval logs, inclusion/
 | `research_litdb_search` | 本机中文社科样本库（约 1,560 条，三刊，2018–2026） | 本地只读；**摘要级**；**不是三刊全量** |
 | `research_litdb_snapshot` | 把本地样本库索引写入项目 `.litdb/index.json` | 只读源库，供 UI 检索 |
 
-**当前没有对应工具的来源**：AI4Scholar、PubMed、Semantic Scholar、arXiv。
+**当前没有对应工具的来源**：AI4Scholar、PubMed、Semantic Scholar。
 需要这些来源时，明确说明“当前没有对应工具”，**不要假装调用**。
+
+arXiv 与真实全文获取由 `research-literature` bundle 提供（W05-D1c-L）：
+`research_literature_discover` / `_verify` / `_fetch` / `_ingest` / `_status`。
+若该 bundle 未挂载，用仓库脚本走同一条核心实现并注明这是**仓库脚本、不是已挂载工具**：
+
+```bash
+node tools/w05/literature/cli.mjs ingest --doi <doi> --root <dir>
+node tools/w05/literature/cli.mjs ingest --arxiv <id> --root <dir>
+```
+
+两者都只取**公开**全文；受限内容返回 `RESTRICTED`，不得绕过访问控制。
 若该会话启用了通用网页工具，可用 `web_search` / `web_fetch` 作为补充，并注明这是**通用网页检索**，不是专用学术连接器。
 
 ## 流程

@@ -4,10 +4,15 @@
 // No DSH imports, no profile writes, no database. Client half is ./client.js.
 import {
   createProject, exportScience, getProvenance, importScience,
-  listArtifacts, listProjects, recordArtifact, listReviews, recordReview, verifyReview,
+  listArtifactsDetailed, listProjectsDetailed, recordArtifact, listReviewsDetailed, recordReview, verifyReview,
 } from './lib/store.js'
 import { reviewAuthMode, verifyReviewerToken } from './lib/auth.js'
 import { createHostIO } from './lib/io.js'
+import { resolveWorkspaceRoot } from './lib/paths.js'
+import { stateTools } from './lib/state.js'
+import { intentTools } from './lib/intent.js'
+import { reflectionTools } from './lib/reflection.js'
+import { methodTools } from './lib/method.js'
 
 const MAX_TEXT = 200_000
 
@@ -69,7 +74,8 @@ const TOOLS = [
     [],
     async (_args, exec) => {
       const workspace = await workspaceRoot(exec)
-      return asText({ projects: await listProjects(workspace, await workspaceIO(workspace, exec)) })
+      const listed = await listProjectsDetailed(workspace, await workspaceIO(workspace, exec))
+      return asText(listed)
     },
     true,
   ),
@@ -108,7 +114,7 @@ const TOOLS = [
     ['projectId'],
     async (args, exec) => {
       const workspace = await workspaceRoot(exec)
-      return asText({ artifacts: await listArtifacts(workspace, args.projectId, await workspaceIO(workspace, exec)) })
+      return asText(await listArtifactsDetailed(workspace, args.projectId, await workspaceIO(workspace, exec)))
     },
     true,
   ),
@@ -138,6 +144,7 @@ const TOOLS = [
       template: { type: 'string', description: 'general | evidence | reproducibility; default general.' },
       authority: { type: 'string', description: 'author | reviewer | auditor; default reviewer. A declared role.' },
       reviewToken: { type: 'string', description: 'Verified reviewer token when RESEARCH_REVIEW_AUTH is virtual or oidc; required for accept in those modes.' },
+      idempotencyKey: { type: 'string', description: 'Optional caller key. Repeating the same key returns the recorded round instead of appending a duplicate one.' },
     },
     ['projectId', 'artifactId', 'decision'],
     async (args, exec) => {
@@ -155,6 +162,7 @@ const TOOLS = [
         template: args.template,
         authority: args.authority,
         identity,
+        idempotencyKey: args.idempotencyKey,
       }, await workspaceIO(workspace, exec)))
     },
   ),
@@ -181,7 +189,7 @@ const TOOLS = [
     ['projectId'],
     async (args, exec) => {
       const workspace = await workspaceRoot(exec)
-      return asText({ reviews: await listReviews(workspace, args.projectId, await workspaceIO(workspace, exec)) })
+      return asText(await listReviewsDetailed(workspace, args.projectId, await workspaceIO(workspace, exec)))
     },
     true,
   ),
@@ -222,8 +230,8 @@ async function workspaceRoot(exec) {
   const cwd = await service.ensure(exec.agent, exec.signal)
   // A research session is deliberately started with cwd = <workspace>/.research/projects/<id>.
   // Host tools still operate on the workspace root so there is exactly one .research tree.
-  const match = String(cwd).match(/^(.*)[/\\]\.research[/\\]projects[/\\][^/\\]+$/)
-  return match ? match[1] : cwd
+  // The rule lives in lib/paths.js so every caller in this package answers it identically.
+  return resolveWorkspaceRoot(cwd).workspace
 }
 
 let workingDirectoryGetter
@@ -245,6 +253,32 @@ export function apply(ctx) {
       ctx.effect(() => ctx.tools.register(definition), `research-core:tool:${definition.name}`)
     } catch (error) {
       ctx.logger?.warn?.(`research-core: failed to register ${definition.name}: ${String(error)}`)
+    }
+  }
+  // D4 (W06): multi-parent Research State. The definitions and their semantics live in
+  // lib/state.js; this file gains one loop and no new tool behaviour, so the ten
+  // registrations above are untouched.
+  const resolveState = async (exec) => {
+    const workspace = await workspaceRoot(exec)
+    return { workspace, io: await workspaceIO(workspace, exec) }
+  }
+  for (const definition of stateTools(resolveState)) {
+    try {
+      ctx.effect(() => ctx.tools.register(definition), `research-core:tool:${definition.name}`)
+    } catch (error) {
+      ctx.logger?.warn?.(`research-core: failed to register ${definition.name}: ${String(error)}`)
+    }
+  }
+  // D4 (W07): Research Intent, Research Reflection and Method Emergence. Each module owns its own
+  // tool definition and semantics; this file only adds three registration loops, so nothing above
+  // changes shape and a dropped tool still shows up as a missing name.
+  for (const suite of [intentTools, reflectionTools, methodTools]) {
+    for (const definition of suite(resolveState)) {
+      try {
+        ctx.effect(() => ctx.tools.register(definition), `research-core:tool:${definition.name}`)
+      } catch (error) {
+        ctx.logger?.warn?.(`research-core: failed to register ${definition.name}: ${String(error)}`)
+      }
     }
   }
 }

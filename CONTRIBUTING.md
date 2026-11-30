@@ -31,6 +31,7 @@ copy is worse than none.
 node --test plugins/active/*/test/*.test.mjs
 node tools/w01/verify-acceptance.mjs
 node tools/w01/probe-containment.mjs
+node tools/w01/probe-exec-containment.mjs
 node tools/w01/s1-check-skill-contracts.mjs
 node tools/w01/normalize-eol.mjs --check
 ```

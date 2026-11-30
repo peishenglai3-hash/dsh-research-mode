@@ -1,2 +1,2 @@
-﻿export const inject = []
+export const inject = []
 export function apply() {}

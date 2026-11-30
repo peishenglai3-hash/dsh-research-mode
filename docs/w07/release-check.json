@@ -1,0 +1,11 @@
+{
+  "schema": "research/release-check/0",
+  "generatedAt": "2026-11-30T11:42:59.505Z",
+  "range": "fb8550f..227379ec2391fe10c1cebf5fbcec5b483ca8b9bd",
+  "filesScanned": 183,
+  "findings": [],
+  "largeFiles": [],
+  "privateKeysInHistory": [],
+  "verdict": "CLEAN-BY-RULES",
+  "note": "CLEAN-BY-RULES is not a security proof: these are pattern checks over published text files, not a full audit."
+}

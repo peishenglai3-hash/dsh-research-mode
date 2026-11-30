@@ -4,6 +4,77 @@ All notable changes to this repository. Versions here are **repository milestone
 individual npm packages carry their own versions (see each `plugins/active/*/package.json`), and a
 repository milestone does not imply every package moved.
 
+## [0.3.0-w07] — 2026-11-30 — real use, reflexive research, open feedback (unreleased)
+
+First milestone where a model drives the research tools through a **real GUI** on a real Desktop
+host, and where the capability claim is bound to a recorded artifact/host/tool snapshot. Still a
+development candidate; not published to npm.
+
+### Added
+
+- **Real GUI verification**: a CDP-driven browser session clicks the Research preset, sends a natural
+  language request, and observes tool cards (including a genuine HTTP 429 failure) and the resulting
+  project on disk. Session creation through the HTTP API is not accepted as a substitute.
+- **Research State / Intent / Method tools** (`research_state_record|tips|merge|draft`,
+  `research_intent`, `research_method`) with a multi-parent DAG: the live frontier is derived from
+  the graph, never from timestamps; a reused idempotency key with a different body is refused;
+  `op=stop` refuses further appends.
+- **Literature V2.1**: known-item vs subject routing, separate relevance/availability facets,
+  user-adjustable criteria that actually change the result (`criteria --from ...`), two review-pack
+  modes that both run, delegated PDF extraction with an explicit fallback ladder.
+- **Isolated independent review**: a fresh reviewer sees only eight visible files, locks a verdict
+  by hash before unblinding, and catches all planted errors. It is called context-isolated, not
+  human-independent.
+- `tools/w06/verify-all.mjs` now records a docs-excluded `codeDigest`, so a report can identify its
+  code without the self-reference problem.
+- `tools/w07/release-check.mjs` and `tools/w07/make-public.mjs` for the public slice.
+
+### Fixed (found on a real host, not by fixtures)
+
+- A project with no `reviews/` directory could not be exported: the host reports `FS_NOT_FOUND`, the
+  code checked only `ENOENT`. Both readdir sites now use `isMissing()`.
+- `recordReview` replayed a stored round for a reused idempotency key without comparing the body, so
+  a caller could adopt someone else's decision. It now refuses with
+  `SCIENCE_IDEMPOTENCY_CONFLICT`; the same key with the same body still replays.
+- Windows cross-process replace contention (`ReplaceFileW EIO`, Win32 1175) is retried only for a
+  guarded write, bounded by the existing attempt budget; other IO errors stay terminal.
+
+### Known limits
+
+See `docs/w07/PUBLIC-RELEASE.md`. In short: headless preset support needs an overlay and is not the
+default; Chinese full-title recall is unsolved and reported as failure; OCR/vertical/encrypted PDFs
+are not built; Liberty has no real participant yet.
+
+## [0.2.3] — 2026-11-25 — W05-D1a engineering baseline (unreleased)
+
+The environment-recovery milestone: make the existing bundles installable and make the capability
+numbers checkable. No evidence semantics changed.
+
+### Fixed
+
+- **`research-preset-cn-social` could not be installed.** Its `cordis.patch.yml` began with a UTF-8
+  BOM, so the overlay parser failed on line 1 and the installer rejected the package. The BOM is
+  stripped (five files carried one) and `tools/w05/check-packaging.mjs` now fails on a BOM or on a
+  non-UTF-8 overlay.
+- **The `engines.dsh` range was never the blocker.** `@deepseek-ai/dsh-app-boot`
+  (`src/plugin-compatibility.ts`) evaluates ranges with `includePrerelease: true`, so
+  `>=0.2.1-rc.2 <0.3.0` does admit `0.2.3-alpha.2`, and a genuine mismatch produces a warning plus an
+  exact-version exemption rather than a hard refusal. The range is therefore unchanged.
+
+### Added
+
+- `tools/w05/capability-snapshot.mjs` and `docs/w05/CAPABILITY-SNAPSHOT.json`: host version, profile,
+  preset, effective bundles, overlay digest and the exposed tool list, recorded together.
+- Isolated-profile verification: nine locally packed bundles install into a fresh `w05test` profile,
+  compose into the profile tree, and expose 22 `research_*` tools on boot (probe bundle under
+  `_audit/w05-d1/probe-bundle`).
+
+### Corrected, not deleted
+
+- `docs/w04/W04-PLAN.md` lists `accounts.claimLedger` as part of E2. The field is **not** present in
+  source (no `claimLedger` occurrence under `plugins/`). The original record is kept; this entry is
+  the correction, and the decision to implement or drop the field is still open.
+
 ## [0.2.2] — 2026-11-16 — claim ledger + accounting
 
 The first increment after the W04 vision review. Two ideas survived the eight critiques and the

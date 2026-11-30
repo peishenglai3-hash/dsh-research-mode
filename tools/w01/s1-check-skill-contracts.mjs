@@ -25,10 +25,21 @@ const REGISTERED = new Set([
   'research_pku_dataverse_search', 'research_nbs_snapshot', 'research_openalex_search', 'research_crossref_search',
   'research_litdb_search', 'research_litdb_snapshot', 'research_notebook_inspect', 'research_replay_plan',
   'research_notebook_execute', 'research_replay_execute',
+  // W05-D1c-L / W06-D2: the research-literature bundle registers five tools. They were missing
+  // from this list while the bundle and the skill that documents them both shipped, so
+  // `literature-review` was failing "tool-names-known" for correctly documented tool names.
+  // Kept explicit (not derived) so the list stays auditable; `registry-covers-source` below is
+  // what stops it falling behind again.
+  'research_literature_discover', 'research_literature_verify', 'research_literature_fetch',
+  'research_literature_ingest', 'research_literature_status',
 ])
 
 const INSPECTED = ['literature-review', 'research-review']
-const UNAVAILABLE_SOURCES = ['AI4Scholar', 'PubMed', 'Semantic Scholar', 'arXiv']
+// Sources with no tool of their own. arXiv was on this list until W05-D1c-L added the
+// research-literature bundle, whose discovery channel covers arXiv (id and keyword lookups,
+// plus publicly served PDFs); the skill documents it and the channel answers. Leaving it here
+// made a correct sentence a failure. What genuinely has no tool remains below.
+const UNAVAILABLE_SOURCES = ['AI4Scholar', 'PubMed', 'Semantic Scholar']
 const NOT_AVAILABLE_MARK = '当前没有对应工具的来源'
 
 let failures = 0
@@ -119,5 +130,23 @@ for (const bundle of readdirSync(join(repoRoot, 'plugins', 'active'))) {
 const missingFromSource = [...REGISTERED].filter((n) => !declared.has(n))
 check('registry-matches-sources', missingFromSource.length === 0,
   missingFromSource.length === 0 ? `all ${REGISTERED.size} names appear in plugins/active` : `absent from source: ${missingFromSource.join(',')}`)
+
+// The reverse direction, and the reason it exists: the check above only proves REGISTERED has no
+// stale entries. A tool that a bundle registers but this list never learns about makes every
+// skill that documents it look wrong — which is exactly what happened to the five
+// research_literature_* tools. Scoped to `index.js` (where registration happens) and to quoted
+// literals, so an old name left in a comment cannot fail the gate.
+const registeredInIndex = new Set()
+for (const bundle of readdirSync(join(repoRoot, 'plugins', 'active'))) {
+  const indexPath = join(repoRoot, 'plugins', 'active', bundle, 'index.js')
+  if (!existsSync(indexPath)) continue
+  const text = readFileSync(indexPath, 'utf8')
+  for (const m of text.matchAll(/'research_[a-z0-9_]+'/g)) registeredInIndex.add(m[0].slice(1, -1))
+}
+const missingFromRegistry = [...registeredInIndex].filter((n) => !REGISTERED.has(n)).sort()
+check('registry-covers-source', missingFromRegistry.length === 0,
+  missingFromRegistry.length === 0
+    ? `all ${registeredInIndex.size} tools registered in plugins/*/index.js are in the list above`
+    : `registered but absent from REGISTERED (a skill documenting these would fail): ${missingFromRegistry.join(',')}`)
 console.log(`\nSKILL CONTRACT CHECK: ${failures === 0 ? 'PASS' : 'FAIL'} (${failures} failure(s))`)
 if (failures > 0) process.exitCode = 1
