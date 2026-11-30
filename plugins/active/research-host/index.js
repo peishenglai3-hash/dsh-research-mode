@@ -10,6 +10,9 @@ import { reviewAuthMode, verifyReviewerToken } from './lib/auth.js'
 import { createHostIO } from './lib/io.js'
 import { resolveWorkspaceRoot } from './lib/paths.js'
 import { stateTools } from './lib/state.js'
+import { intentTools } from './lib/intent.js'
+import { reflectionTools } from './lib/reflection.js'
+import { methodTools } from './lib/method.js'
 
 const MAX_TEXT = 200_000
 
@@ -264,6 +267,18 @@ export function apply(ctx) {
       ctx.effect(() => ctx.tools.register(definition), `research-core:tool:${definition.name}`)
     } catch (error) {
       ctx.logger?.warn?.(`research-core: failed to register ${definition.name}: ${String(error)}`)
+    }
+  }
+  // D4 (W07): Research Intent, Research Reflection and Method Emergence. Each module owns its own
+  // tool definition and semantics; this file only adds three registration loops, so nothing above
+  // changes shape and a dropped tool still shows up as a missing name.
+  for (const suite of [intentTools, reflectionTools, methodTools]) {
+    for (const definition of suite(resolveState)) {
+      try {
+        ctx.effect(() => ctx.tools.register(definition), `research-core:tool:${definition.name}`)
+      } catch (error) {
+        ctx.logger?.warn?.(`research-core: failed to register ${definition.name}: ${String(error)}`)
+      }
     }
   }
 }

@@ -65,15 +65,26 @@ const CYCLE = 'STATE_GRAPH_CYCLE'
 
 const fail = (message, code = BAD_REQUEST) => new ScienceError(message, { code, retryable: false })
 
+/** Same-key-different-body: the caller must not receive the winner's body as if it were its own. */
+export const IDEMPOTENCY_CONFLICT = 'STATE_IDEMPOTENCY_CONFLICT'
+/** A user stop is in force, so appending would be expanding a stopped task. */
+export const STOPPED = 'STATE_STOPPED'
+
 /** Deterministic JSON: object keys sorted, so two equal bodies hash identically. */
-function stable(value) {
+export function stable(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
   if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`
   const keys = Object.keys(value).sort()
   return `{${keys.map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(',')}}`
 }
 
+/** Alias used by the intent / reflection / method modules, which hash their own bodies. */
+export const stableJson = stable
+
 const sha256 = (text) => createHash('sha256').update(text).digest('hex')
+
+/** Alias used by the intent / reflection / method modules. */
+export const sha256Hex = sha256
 
 /** `<project>/state` — one directory per project, no global store. */
 export function stateDir(workspace, projectId) {
@@ -214,6 +225,9 @@ async function readJsonVersioned(io, path) {
   if (observed === undefined || observed.present !== true) return { present: false, text: null, version: null }
   return observed
 }
+
+/** Alias used by the intent / reflection / method modules, which read their own records. */
+export const readJsonOrAbsent = readJsonVersioned
 
 async function assertProjectExists(workspace, projectId, io) {
   const dir = resolveProjectDir(workspace, projectId)
@@ -481,6 +495,20 @@ export async function readStateGraph(workspace, projectId, { includeHistory = fa
   return graph
 }
 
+/**
+ * Read the raw records, for callers that need item bodies rather than the summarized graph
+ * (direction-impact classification and the reflection scan both do).
+ * @param {string} workspace
+ * @param {string} projectId
+ * @param {object} [io]
+ */
+export async function readStateRecords(workspace, projectId, io = createNodeIO()) {
+  assertProjectId(projectId)
+  await assertProjectExists(workspace, projectId, io)
+  const { records, stray, problems } = await loadRecords(workspace, projectId, io)
+  return { records, stray, problems }
+}
+
 function unknownParent(ids, label = 'parent') {
   const list = ids.map((id) => String(id)).join(', ')
   return fail(`${label} does not exist in this project: ${list}`, UNKNOWN_PARENT)
@@ -495,6 +523,67 @@ function differingFields(record, body) {
     if (stable(existing[key]) !== stable(incoming[key])) diffs.push(key === 'merge' ? 'merge.resolutions' : key)
   }
   return diffs
+}
+
+/**
+ * Refuse to hand a caller somebody else's body under its own key (W07 D4 §④).
+ *
+ * W06 already *reported* `contentMismatch: true` when the same idempotency key arrived with a
+ * different body, and left the caller holding the winner's record. That report is not a guard:
+ * an agent that reads `state` and carries on has silently adopted a state it did not write, and
+ * the mismatch shows up only in a field nobody reads. So the call layer now refuses instead of
+ * returning the winner: the caller gets an error naming the fields that were not applied, and it
+ * has to decide — new key for a genuinely new request, or drop the retry.
+ *
+ * A same-key-same-body retry is still a retry: `retry: true` with nothing discarded is returned
+ * unchanged, because there is no conflict to report.
+ * @param {object} result value of `recordState` / `mergeStates`
+ * @returns {object} the same result when it is a clean retry or an applied write
+ */
+export function assertNoSilentReuse(result) {
+  if (result === null || typeof result !== 'object') return result
+  if (result.retry !== true || result.contentMismatch !== true) return result
+  const discarded = Array.isArray(result.discarded) ? result.discarded : []
+  throw new ScienceError(
+    `idempotency key ${JSON.stringify(result.state?.idempotencyKey ?? null)} already names a different body; `
+    + `refused rather than returning the stored state as if it were yours. `
+    + `not applied: ${discarded.join(', ') || '(unknown fields)'}. `
+    + `stored state: ${result.state?.stateId}. `
+    + 'use a new idempotencyKey for a genuinely new request, or read research_state_tips to adopt the stored one deliberately',
+    { code: IDEMPOTENCY_CONFLICT, retryable: false },
+  )
+}
+
+/**
+ * A user stop must stop expansion, not just be recorded (W07 D4 §⑤-⑥).
+ *
+ * `intent.js` derives "stopped" from the leaves of its own append-only chain. The import is
+ * dynamic because intent.js reads this module's graph (a static import both ways would close the
+ * cycle while the modules are being initialised). Failing closed is deliberate: if the control
+ * chain cannot be read, the write is refused rather than silently allowed.
+ * @param {string} workspace
+ * @param {string} projectId
+ * @param {object} io
+ * @param {string} action name used in the refusal text
+ */
+export async function assertNotStopped(workspace, projectId, io, action) {
+  const { readControl } = await import('./intent.js')
+  let control
+  try {
+    control = await readControl(workspace, projectId, io)
+  } catch (error) {
+    throw new ScienceError(
+      `cannot read the intent/stop chain, so ${action} is refused rather than assuming the task is running: `
+      + `${error instanceof Error ? error.message : String(error)}`,
+      { code: STOPPED, retryable: false, cause: error },
+    )
+  }
+  if (control?.stopped !== true) return control
+  throw new ScienceError(
+    `the user stopped this run (${control.stopStateId}); ${action} would expand a stopped task. `
+    + `nothing is appended. Resume explicitly with research_intent op=resume before adding work`,
+    { code: STOPPED, retryable: false },
+  )
 }
 
 /**
@@ -602,6 +691,7 @@ async function appendRecord(workspace, projectId, body, meta, io) {
 export async function recordState(workspace, projectId, input = {}, io = createNodeIO()) {
   assertProjectId(projectId)
   await assertProjectExists(workspace, projectId, io)
+  await assertNotStopped(workspace, projectId, io, 'research_state_record')
   const parents = normalizeParents(input.parentStateIds ?? input.parentStateId)
   if (parents.length > 1) {
     throw fail(
@@ -740,6 +830,7 @@ function normalizeResolutions(value, parents) {
 export async function mergeStates(workspace, projectId, input = {}, io = createNodeIO()) {
   assertProjectId(projectId)
   await assertProjectExists(workspace, projectId, io)
+  await assertNotStopped(workspace, projectId, io, 'research_state_merge')
   const parents = normalizeParents(input.parentStateIds)
   if (parents.length < 2) throw fail(`a merge needs at least two parents; got ${parents.length}`, BAD_REQUEST)
   const { records } = await loadRecords(workspace, projectId, io)
@@ -1011,7 +1102,7 @@ export function stateTools(resolve) {
   return [
     stateTool(
       'research_state_record',
-      'Append one Research State record under .research/projects/<id>/state/records (append-only, candidate schema, NOT frozen). parentStateIds may hold 0 or 1 state; for two or more parents use research_state_merge. The live frontier is derived from the DAG leaves, never from timestamps. Repeating the same idempotency key, or the same content on the same parents, is reported as retry:true and writes nothing. Passing rollbackOf creates a new record whose parent is the current tip and whose body is inherited from the earlier state: history is never deleted.',
+      'Append one Research State record under .research/projects/<id>/state/records (append-only, candidate schema, NOT frozen). parentStateIds may hold 0 or 1 state; for two or more parents use research_state_merge. The live frontier is derived from the DAG leaves, never from timestamps. Repeating the same idempotency key, or the same content on the same parents, is reported as retry:true and writes nothing; reusing a key for a DIFFERENT body is refused with STATE_IDEMPOTENCY_CONFLICT instead of returning the stored record, so a caller can never adopt somebody else\'s state by accident. While the user has stopped the run (research_intent op=stop) every append is refused with STATE_STOPPED. Passing rollbackOf creates a new record whose parent is the current tip and whose body is inherited from the earlier state: history is never deleted.',
       {
         projectId: { type: 'string', description: 'Project id from research_project_create.' },
         parentStateIds: {
@@ -1034,7 +1125,9 @@ export function stateTools(resolve) {
       ['projectId'],
       async (args, exec) => {
         const { workspace, io } = await resolve(exec)
-        return asText(await recordState(workspace, args.projectId, args, io))
+        // W07 §④: a same-key-different-body write is refused at the call layer, never returned
+        // as a body the caller can silently adopt. See assertNoSilentReuse.
+        return asText(assertNoSilentReuse(await recordState(workspace, args.projectId, args, io)))
       },
     ),
     stateTool(
@@ -1073,7 +1166,7 @@ export function stateTools(resolve) {
       ['projectId', 'parentStateIds'],
       async (args, exec) => {
         const { workspace, io } = await resolve(exec)
-        return asText(await mergeStates(workspace, args.projectId, args, io))
+        return asText(assertNoSilentReuse(await mergeStates(workspace, args.projectId, args, io)))
       },
     ),
     stateTool(
