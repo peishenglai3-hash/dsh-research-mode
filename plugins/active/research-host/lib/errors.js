@@ -25,6 +25,8 @@ export const TORN_ARTIFACT = 'SCIENCE_TORN_ARTIFACT'
 export const INVALID_PROJECT_ID = 'SCIENCE_INVALID_PROJECT_ID'
 /** Content-addressed bytes no longer hash to the name they are stored under. */
 export const INTEGRITY_FAILURE = 'SCIENCE_INTEGRITY_FAILURE'
+/** The same idempotency key was reused with a different body: refuse instead of replaying. */
+export const IDEMPOTENCY_CONFLICT = 'SCIENCE_IDEMPOTENCY_CONFLICT'
 
 /**
  * @param {string} message

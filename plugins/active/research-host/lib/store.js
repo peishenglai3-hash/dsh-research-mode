@@ -14,7 +14,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { createNodeIO } from './io.js'
 import {
-  CAS_CONFLICT, TORN_ARTIFACT, ScienceError, casConflict, integrityFailure,
+  CAS_CONFLICT, IDEMPOTENCY_CONFLICT, TORN_ARTIFACT, ScienceError, casConflict, integrityFailure,
   isMissing, isRetryableWriteConflict, tornArtifact,
 } from './errors.js'
 import { assertInside, researchRoot, resolveProjectDir } from './paths.js'
@@ -667,6 +667,24 @@ export async function recordReview(workspace, projectId, artifactId, input = {},
       if (requestKey !== undefined) {
         const replayed = recorded.find((round) => round?.key === requestKey)
         if (replayed) {
+          // A key identifies one request. If the body changed, returning the stored round would make
+          // the caller adopt somebody else's decision, so refuse instead of replaying silently.
+          const incoming = {
+            decision,
+            notes: String(input.notes ?? ''),
+            reviewer: String(input.identity?.sub ?? input.reviewer ?? ''),
+            authority,
+            template,
+          }
+          const differs = Object.keys(incoming).filter((field) => String(replayed[field] ?? '') !== incoming[field])
+          if (differs.length > 0) {
+            throw new ScienceError(
+              `review idempotency conflict: key ${JSON.stringify(requestKey)} was already used with a `
+              + `different body (${differs.join(', ')}); nothing was appended. Use a new key for a genuinely `
+              + 'new review, or read the existing round deliberately.',
+              { code: IDEMPOTENCY_CONFLICT, retryable: false },
+            )
+          }
           return { review: existing, path: relative(workspace, path), applied: false, idempotent: true }
         }
       }
@@ -939,7 +957,7 @@ async function collectProjectFiles(workspace, projectId, io = nodeIO) {
   try {
     entries = await io.readdir(artifactsDir)
   } catch (error) {
-    if (error?.code !== 'ENOENT') throw error
+    if (!isMissing(error)) throw error
   }
   // An interrupted publication leaves a temp file behind. Packing it would turn a half-written
   // payload into a deliverable that imports cleanly — the archive would be self-consistent and
@@ -980,7 +998,7 @@ async function collectProjectFiles(workspace, projectId, io = nodeIO) {
   try {
     reviewEntries = await io.readdir(reviewsDir)
   } catch (error) {
-    if (error?.code !== 'ENOENT') throw error
+    if (!isMissing(error)) throw error
   }
   const reviewStray = strayTempsIn(reviewEntries)
   if (reviewStray.length > 0) {
