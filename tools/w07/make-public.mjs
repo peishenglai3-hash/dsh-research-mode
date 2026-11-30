@@ -8,10 +8,20 @@
 // Usage: node tools/w07/make-public.mjs [--dry-run]
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 const dry = process.argv.includes('--dry-run')
 const cwd = process.cwd()
+
+function arg(name, fallback) {
+  const i = process.argv.indexOf(`--${name}`)
+  return i === -1 ? fallback : process.argv[i + 1]
+}
+
+// Derived at run time so this file never has to contain a real user name or workspace path.
+const HOME = arg('home', os.homedir())
+const WORKSPACE = arg('workspace', path.dirname(cwd))
 
 const EXCLUDE = [
   'tools/w05/evidence',            // red/green probe logs: temp dirs, machine paths
@@ -22,13 +32,14 @@ const EXCLUDE = [
   'docs/w07/release-check.json',
 ]
 
-// Literal replacements: one machine's home and workspace become placeholders.
+// Literal replacements: this machine's home and workspace become placeholders. The prefixes
+// themselves are read from the environment, never written into the file.
 const REWRITES = [
-  ['C:\\Users\\35636', '<USER_HOME>'],
-  ['C:/Users/35636', '<USER_HOME>'],
-  ['D:\\DSH-Projects', '<WORKSPACE>'],
-  ['D:/DSH-Projects', '<WORKSPACE>'],
-]
+  [HOME, '<USER_HOME>'],
+  [HOME.replace(/\\/g, '/'), '<USER_HOME>'],
+  [WORKSPACE, '<WORKSPACE>'],
+  [WORKSPACE.replace(/\\/g, '/'), '<WORKSPACE>'],
+].filter(([from]) => typeof from === 'string' && from.length > 3)
 
 const TEXT_EXT = new Set(['.md', '.js', '.mjs', '.cjs', '.ts', '.json', '.yml', '.yaml', '.txt', '.svg', '.html', '.css'])
 

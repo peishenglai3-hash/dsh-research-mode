@@ -16,6 +16,8 @@ function arg(name, fallback) {
 }
 const base = arg('base', 'fb8550f')
 const outFile = path.resolve(arg('out', 'docs/w07/release-check.json'))
+// The workspace prefix is supplied at run time, so this file holds no personal path.
+const workspacePrefix = arg('workspace-prefix', process.env.W07_WORKSPACE_PREFIX ?? '')
 
 const git = (args, opts = {}) => {
   try {
@@ -39,8 +41,8 @@ const RULES = [
   { id: 'signed-url', re: /X-Amz-Signature=|X-Amz-Credential=|Signature%3D[A-Fa-f0-9]{40,}/ },
   { id: 'openai-static', re: /oaiusercontent\.com|images\.openai\.com/ },
   { id: 'credential-file', re: /\.credentials\.yaml|bili_credential|\.pem\b|id_rsa/ },
-  { id: 'absolute-user-path', re: /[A-Za-z]:[\\/]+Users[\\/]+35636/ },
-  { id: 'absolute-project-path', re: /[A-Za-z]:[\\/]+DSH-Projects/ },
+  // Generic: any absolute user-profile path. The user name is deliberately not in this file.
+  { id: 'absolute-user-path', re: /[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"']+/ },
   { id: 'bearer-token', re: /Bearer\s+[A-Za-z0-9._-]{20,}/ },
   { id: 'cookie-header', re: /(?:^|\n)\s*Cookie:\s*\S{20,}/ },
   { id: 'private-email', re: /[A-Za-z0-9._%+-]+@(?:qq|163|gmail|outlook)\.com/i },
@@ -49,6 +51,11 @@ const RULES = [
 const TEXT_EXT = new Set(['.md', '.js', '.mjs', '.cjs', '.ts', '.json', '.yml', '.yaml', '.txt', '.svg', '.html', '.css'])
 const findings = []
 const large = []
+
+if (workspacePrefix.length > 3) {
+  const escaped = workspacePrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  RULES.push({ id: 'absolute-workspace-path', re: new RegExp(escaped, 'i') })
+}
 
 for (const file of all) {
   const full = path.join(process.cwd(), file)
