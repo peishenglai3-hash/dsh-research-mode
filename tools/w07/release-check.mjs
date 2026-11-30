@@ -52,12 +52,17 @@ const TEXT_EXT = new Set(['.md', '.js', '.mjs', '.cjs', '.ts', '.json', '.yml', 
 const findings = []
 const large = []
 
+// This file's own rule table contains the patterns it searches for. Treating those literals as
+// findings would make the scanner permanently red for a reason that is not a leak.
+const SELF = 'tools/w07/release-check.mjs'
+
 if (workspacePrefix.length > 3) {
   const escaped = workspacePrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   RULES.push({ id: 'absolute-workspace-path', re: new RegExp(escaped, 'i') })
 }
 
 for (const file of all) {
+  if (file === SELF) continue
   const full = path.join(process.cwd(), file)
   let stat
   try { stat = fs.statSync(full) } catch { continue }
