@@ -24,13 +24,16 @@ const HOME = arg('home', os.homedir())
 const WORKSPACE = arg('workspace', path.dirname(cwd))
 
 const EXCLUDE = [
-  'tools/w05/evidence',            // red/green probe logs: temp dirs, machine paths
   'tools/w06/runtime',             // dev harness hardcoded to one machine's asar/profile
   'tools/w07/runtime',             // CDP/race/kill9 harness: machine-specific asar and profile paths
   'docs/w05',                      // capability snapshot with file: D:/... entries
   'docs/w06/verification-report.json',
   'docs/w07/release-check.json',
 ]
+
+// Captured red/green logs carry temp paths. The probe scripts beside them are portable and are
+// what verify-all.mjs runs, so keep the scripts and drop only the logs.
+const DENY_GLOBS = [/^tools\/w05\/evidence\/.*\.txt$/]
 
 // Literal replacements: this machine's home and workspace become placeholders. The prefixes
 // themselves are read from the environment, never written into the file.
@@ -46,7 +49,8 @@ const TEXT_EXT = new Set(['.md', '.js', '.mjs', '.cjs', '.ts', '.json', '.yml', 
 const git = (args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 const tracked = () => git(['ls-files']).split('\n').filter(Boolean)
 
-const removed = tracked().filter((file) => EXCLUDE.some((prefix) => file === prefix || file.startsWith(`${prefix}/`)))
+const removed = tracked().filter((file) => EXCLUDE.some((prefix) => file === prefix || file.startsWith(`${prefix}/`))
+  || DENY_GLOBS.some((re) => re.test(file)))
 if (removed.length > 0 && !dry) {
   execFileSync('git', ['rm', '--cached', '--quiet', '--', ...removed], { cwd })
   for (const file of removed) fs.rmSync(path.join(cwd, file), { force: true })
