@@ -14,8 +14,8 @@
 
 | 项 | 值 |
 |---|---|
-| 产品真源 | `D:\DSH-Projects\dsh-research-mode-public`（`main` @ `b5f6c16`，工作树 clean，与 `origin/main` 同步） |
-| 私有仓 | `D:\DSH-Projects\dsh-research-mode` @ `a083c18`，按 `W02-CANONICAL-REPO.md` **只作证据档案** |
+| 产品真源 | `<WORKSPACE>\dsh-research-mode-public`（`main` @ `b5f6c16`，工作树 clean，与 `origin/main` 同步） |
+| 私有仓 | `<WORKSPACE>\dsh-research-mode` @ `a083c18`，按 `W02-CANONICAL-REPO.md` **只作证据档案** |
 | bundle | `plugins/active/` 10 个（`research-phase2-exec` 保持 `private:true`，不发布） |
 | 工具面 | **24 个** `research_*` 工具 |
 | 测试文件 | 13 个 |

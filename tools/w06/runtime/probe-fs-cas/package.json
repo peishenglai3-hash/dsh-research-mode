@@ -1,8 +1,0 @@
-{
-  "name": "w06-fs-cas-probe",
-  "private": true,
-  "version": "0.0.0",
-  "type": "module",
-  "main": "index.js",
-  "description": "W06 D1-03 probe: real host ctx.fs compare-and-swap verification."
-}

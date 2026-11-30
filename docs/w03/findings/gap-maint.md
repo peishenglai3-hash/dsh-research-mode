@@ -182,7 +182,7 @@
 因此"逐字节双份"在**本仓库不成立**，而 `W03-BASELINE.md:100` 的 B5 首句（"`skills/` 与 `.agents/skills/` 是逐字节双份"）在 `dsh-research-mode-public` 里是**错的**。三个可核对的事实：
 
 1. `tools/w01/s1-check-skill-contracts.mjs:79-80` 自己就是证据——mirror 那一项在本 checkout 恒为 `SKIPPED: no .agents/skills in this checkout (single-copy layout is valid)`，本轮实跑确认。也就是说这个守卫**在被发布的仓库里是空转的**。
-2. 双份布局在**另一棵树**上存在：`D:\DSH-Projects\dsh-research-mode`（私有证据档案仓）有 `.agents/`；`dsh-research-mode-public` 没有。B5 大概是在私有仓比的。`NOT VERIFIED`：两边内容是否逐字节相同（本次只做了存在性检查，未逐文件哈希）。
+2. 双份布局在**另一棵树**上存在：`<WORKSPACE>\dsh-research-mode`（私有证据档案仓）有 `.agents/`；`dsh-research-mode-public` 没有。B5 大概是在私有仓比的。`NOT VERIFIED`：两边内容是否逐字节相同（本次只做了存在性检查，未逐文件哈希）。
 3. 双份的"化石"仍留在发布仓的文档里：`research-host/VERIFY.md:14` 与 `research-workspace/VERIFY.md:14` 都写着 `python .agents/skills/litdb/test/test_litdb.py`，而该路径在本 checkout 不存在（真实路径 `skills/litdb/test/test_litdb.py`）。见 MAINT-03(5)。
 
 ## 附录 B · Q1(b) litdb 的 Python 脚本 vs Node 工具

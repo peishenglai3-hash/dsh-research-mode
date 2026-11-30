@@ -19,7 +19,7 @@ import { rankScore } from '../../../plugins/active/research-literature/lib/sourc
 import { parseQuery, rankForQuery, explainEntry } from '../../../plugins/active/research-literature/lib/relevance.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const auditRoot = resolve(process.env.W06_AUDIT_ROOT ?? 'D:/DSH-Projects/_audit/w06/lit')
+const auditRoot = resolve(process.env.W06_AUDIT_ROOT ?? '<WORKSPACE>/_audit/w06/lit')
 const labelsPath = join(here, 'labels-g1a.json')
 const labelsFile = JSON.parse(readFileSync(labelsPath, 'utf8'))
 

@@ -1,0 +1,68 @@
+name: Research Mode feedback
+description: Report a conflict, error, uncertainty, or a use we did not anticipate (C / E / U / F)
+title: "[feedback] "
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying Research Mode. This is a **development candidate**, not a stable release.
+
+        Please do **not** attach private research materials, credentials, session logs, course-paper
+        text, or anything you do not have the right to share. A short text is enough; anonymising is
+        fine. Security issues: use the repository's private security advisory, not this form.
+
+        A report is not automatically a defect. It may be a bug, an academic-quality objection, a
+        refusal of the workflow, or a use we did not anticipate.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind is this? (pick any; you may explain below)
+      multiple: true
+      options:
+        - "C — conflict (expected one thing, the tool did another)"
+        - "E — error (crash, wrong status, data problem)"
+        - "U — uncertainty (I cannot tell whether this is right)"
+        - "F — feedback / different opinion / new use"
+  - type: textarea
+    id: task
+    attributes:
+      label: Task and purpose
+      description: What were you trying to do, in your own words?
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Host version, profile, artifact versions (if known), OS, and which entry point you used (GUI / CLI / headless with overlay).
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs actual
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Does it reproduce?
+      description: Once / every time / not sure, and the shortest steps you can give.
+  - type: textarea
+    id: workaround
+    attributes:
+      label: Workaround or how you changed the rules
+      description: Did you change a filter, a method, a prompt, or stop using a capability? That is useful evidence too.
+  - type: textarea
+    id: change
+    attributes:
+      label: What would you change?
+      description: A rule, a default, a capability, or the project's assumptions. You do not need to propose a fix.
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Sharing
+      options:
+        - label: I have not included private materials, credentials, or third-party restricted content.
+          required: true
+        - label: I am willing to be contacted for clarification (optional).

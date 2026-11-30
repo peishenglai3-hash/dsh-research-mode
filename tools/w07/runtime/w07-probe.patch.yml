@@ -1,6 +1,0 @@
-# W07 runtime lane overlay: insert the concurrency/fault probe into an isolated host at boot.
-# Applied only as `--patch`, so the profile directory is never edited.
-# The probe reads W07_MODE / W07_WS / W07_OUT / W07_AT / W07_HOST_PKG from the child environment.
-- insert:
-    - id: w07-runtime-probe
-      name: 'D:\DSH-Projects\dsh-research-mode-w07-runtime\tools\w07\runtime\probe-w07\index.js'

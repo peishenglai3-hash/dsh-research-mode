@@ -7,10 +7,10 @@
 // whether or not the author would have preferred otherwise.
 //
 //   node tools/w06/literature/retained-judge.mjs \
-//     --results D:/DSH-Projects/_audit/w06/lit/retained-results.json \
+//     --results <WORKSPACE>/_audit/w06/lit/retained-results.json \
 //     --judgements tools/w06/literature/retained-judgements.json \
-//     --w05 D:/DSH-Projects/_audit/w06/lit/raw/w05-regression.json \
-//     --out D:/DSH-Projects/_audit/w06/lit/retained-verdict.json
+//     --w05 <WORKSPACE>/_audit/w06/lit/raw/w05-regression.json \
+//     --out <WORKSPACE>/_audit/w06/lit/retained-verdict.json
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -23,9 +23,9 @@ function readJson(path) {
   return JSON.parse(readFileSync(resolve(path), 'utf8').replace(/^\uFEFF/, ''))
 }
 
-const results = readJson(arg('results', 'D:/DSH-Projects/_audit/w06/lit/retained-results.json'))
+const results = readJson(arg('results', '<WORKSPACE>/_audit/w06/lit/retained-results.json'))
 const judgements = readJson(arg('judgements', resolve('tools/w06/literature/retained-judgements.json')))
-const w05Path = arg('w05', 'D:/DSH-Projects/_audit/w06/lit/raw/w05-regression.json')
+const w05Path = arg('w05', '<WORKSPACE>/_audit/w06/lit/raw/w05-regression.json')
 let w05 = null
 try {
   w05 = readJson(w05Path)

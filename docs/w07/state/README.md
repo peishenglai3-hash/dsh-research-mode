@@ -28,7 +28,7 @@
 ## 3. 怎么跑
 
 ```powershell
-cd D:\DSH-Projects\dsh-research-mode-w07-state
+cd <WORKSPACE>\dsh-research-mode-w07-state
 
 # 单测（新增 34 条）
 node --test plugins/active/research-host/test/intent.test.mjs `
